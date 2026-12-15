@@ -178,13 +178,24 @@ def parse_status(payload: dict[str, Any]) -> dict[str, Any]:
     resp = payload.get("StoredVehicleDataResponse") or {}
     groups = ((resp.get("vehicleData") or {}).get("data")) or []
     raw: dict[str, dict[str, Any]] = {}
+    received_times: list[str] = []
+    sent_times: list[str] = []
     for g in groups:
         for f in g.get("field") or []:
+            text_id = str(f.get("textId") or "")
+            if not text_id.startswith("warning."):
+                received = f.get("tsTssReceivedUtc")
+                sent = f.get("tsCarSentUtc")
+                if received:
+                    received_times.append(str(received))
+                if sent:
+                    sent_times.append(str(sent))
             raw[str(f.get("id") or "").upper()] = {
                 "value": f.get("value"),
                 "textId": f.get("textId"),
                 "unit": f.get("unit"),
                 "ts": f.get("tsCarSentUtc"),
+                "ts_received": f.get("tsTssReceivedUtc"),
             }
 
     def v(fid: str):
@@ -220,7 +231,13 @@ def parse_status(payload: dict[str, Any]) -> dict[str, Any]:
         "speed": num("0X0301030004"),
         "oil_level_pct": num("0X0204040003"),
         "oil_level_l": num("0X0204040001"),
-        "last_update": (raw.get("0X0101010002") or {}).get("ts"),
+        # “数据更新”= 云端收到主车况快照的时间（排除 warning 事件字段）。
+        # 不是 HA 轮询时间，也不绑定某个具体字段；缺接收时间时退回车辆发出时间。
+        "last_update": (
+            max(received_times)
+            if received_times
+            else (max(sent_times) if sent_times else None)
+        ),
         "raw": raw,
     }
 

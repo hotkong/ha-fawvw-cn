@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -16,6 +16,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MANUFACTURER, SENSORS
 from .coordinator import FawvwCoordinator
@@ -80,7 +81,7 @@ class FawvwSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
 
 
 class FawvwUpdatedSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
-    """数据更新时间：coordinator 最近一次成功轮询。"""
+    """数据更新时间：云端 TSS 收到主车况快照的时间（不是 HA 轮询时间）。"""
 
     _attr_has_entity_name = True
     _attr_name = "数据更新"
@@ -98,10 +99,11 @@ class FawvwUpdatedSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
 
     @property
     def native_value(self) -> datetime | None:
-        ts = getattr(self.coordinator, "last_ok_ts", 0) or 0
-        if not ts:
+        status = (self.coordinator.data or {}).get("status") or {}
+        value = status.get("last_update")
+        if not value:
             return None
-        return datetime.fromtimestamp(ts, tz=timezone.utc)
+        return dt_util.parse_datetime(str(value))
 
 
 class FawvwLocationSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):

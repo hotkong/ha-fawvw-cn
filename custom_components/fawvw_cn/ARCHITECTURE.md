@@ -44,7 +44,7 @@ coordinator（每 300s）
 ## 实体
 
 - **常规传感器（12）**：`mileage`、`fuel_level`、`range_primary`、`range_combined`、`outside_temp_c`、`oil_level_pct`、`oil_level_l`、`speed`、`oil_service_km`、`oil_service_days`、`inspection_km`、`inspection_days`。`unique_id = <VIN>_<key>`。
-- **数据更新**：coordinator 最近一次成功轮询时间（diagnostic）。
+- **数据更新**：云端 TSS 收到主车况快照的时间（取非 `warning.*` 字段的 `tsTssReceivedUtc` 最大值；缺接收时间时退回 `tsCarSentUtc`），不是 HA 轮询时间（diagnostic）。
 - **位置·地址**：逆地理编码结果，解析失败时退回 `lat, lon`。
 - **原始状态**：`textId -> value` 全量属性，diagnostic + 默认禁用。
 - **device_tracker**：WGS-84 坐标；属性含 `gcj02`、`address`、`position_ts`。
