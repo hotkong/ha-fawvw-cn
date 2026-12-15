@@ -1,4 +1,4 @@
-# 架构与代码地图（fawvw_cn v0.1.0）
+# 架构与代码地图（fawvw_cn v0.1.1）
 
 > 这是当前版本的实现说明；接口与签名细节见项目私有文档（工作区 `docs/集成/一汽大众车况/`）。
 
@@ -6,7 +6,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `manifest.json` | 集成元数据：`domain=fawvw_cn`、`config_flow`、`iot_class=cloud_polling`、`version=0.1.0` |
+| `manifest.json` | 集成元数据：`domain=fawvw_cn`、`config_flow`、`iot_class=cloud_polling`、`version=0.1.1` |
 | `const.py` | 域名、端点、App 版本头、配置项默认值、12 个常规传感器规格（`SENSORS`）；不内置密钥或设备标识 |
 | `sign.py` | 纯 Python SM3 / HMAC-SM3 + PBKDF2，生成 `x-fawvw-sign`；签名密钥由配置项传入 |
 | `oneapp.py` | oneapp-api：验证码登录、用 accessToken 换 idToken；统一带签名与 App 头（Did/密钥由配置项传入） |
