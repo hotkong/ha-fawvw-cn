@@ -1,0 +1,87 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "FAW-VW vehicle status",
+        "description": "**Get the code in the App, but do not submit it there.**\n- Open the FAW-VW App -> sign-in screen -> enter your phone number -> tap \"Get code\"\n- **Do not submit**; copy the 6-digit code below\n\nRequesting the code is done in the App for now; login and automatic renewal are handled by the integration. The protocol parameters below are not included in this repository. If an entry already exists, submitting this form updates it (no need to delete it first).",
+        "sections": {
+          "account": {
+            "name": "Account",
+            "data": {
+              "mobile": "Phone number",
+              "verification_code": "SMS verification code",
+              "client_id": "Client ID",
+              "sign_secret": "App signing secret"
+            },
+            "data_description": {
+              "mobile": "The phone number you use to sign in to the App.",
+              "verification_code": "The 6-digit code sent to your phone; request it in the App but do not submit it there.",
+              "client_id": "The X-Client-Id used by mbboauth (app-wide; not included in this repository).",
+              "sign_secret": "The secret used to sign oneapp-api requests (not included in this repository)."
+            }
+          },
+          "advanced": {
+            "name": "Advanced (optional)",
+            "data": {
+              "vin": "VIN (leave empty to use the first vehicle)",
+              "did": "App Did (optional)",
+              "scan_interval": "Scan interval (seconds)"
+            },
+            "data_description": {
+              "vin": "Leave empty to automatically use the first vehicle on the account.",
+              "did": "VW_APP_<model>_<device>_Android12_4.29.0. Leave empty to auto-generate; if SMS login fails, use the Did of the App instance that requested the code.",
+              "scan_interval": "Default 300 seconds, minimum 60."
+            }
+          }
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate FAW-VW",
+        "description": "Your credentials have expired. Sign in again.\n\nFirst open the App's SMS login screen and tap \"Get code\" (do not submit it there), then enter your phone number and the received code here. Protocol parameters are not included in this repository; fill them in if they are missing or have changed.\n\nEntry: {title}",
+        "data": {
+          "mobile": "Phone number",
+          "verification_code": "SMS verification code",
+          "client_id": "Client ID",
+          "sign_secret": "App signing secret",
+          "did": "App Did (optional)"
+        },
+        "data_description": {
+          "mobile": "The phone number you use to sign in to the App.",
+          "verification_code": "The code sent to your phone; request it in the App but do not submit it there.",
+          "client_id": "The X-Client-Id used by mbboauth (app-wide; not included in this repository).",
+          "sign_secret": "The secret used to sign oneapp-api requests (not included in this repository).",
+          "did": "Leave empty to keep the existing Did; required only if SMS login fails."
+        }
+      }
+    },
+    "error": {
+      "need_mobile": "Enter the phone number",
+      "invalid_code": "Invalid SMS code or login failed",
+      "invalid_auth": "Token exchange failed",
+      "cannot_connect": "Connection or status API failed",
+      "no_vehicle": "No vehicle found",
+      "missing_settings": "Enter the client ID and signing secret"
+    },
+    "abort": {
+      "already_configured": "Vehicle already configured",
+      "reauth_successful": "Signed in; the existing entry was updated"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "FAW-VW options",
+        "data": {
+          "scan_interval": "Scan interval (seconds)",
+          "geocode_provider": "Reverse geocoding provider",
+          "amap_key": "AMap web-service key (optional)"
+        },
+        "data_description": {
+          "scan_interval": "Default 300 seconds, minimum 60.",
+          "geocode_provider": "auto: AMap if a key is set, else OSM; amap; osm; none",
+          "amap_key": "Needed for AMap; use a Web-service key (not a JS API key)."
+        }
+      }
+    }
+  }
+}

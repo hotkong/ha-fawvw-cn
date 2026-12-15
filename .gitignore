@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# OS / 编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 逆向过程中间产物（可复现，不入库）
+.re/
+captures/
+*.flows
+*.har
+*.pcap
+*.log
+
+# 本地开发/部署/验证工具不入库
+tools/
+*.tar.gz
+.venv/
+dist/
+
+# 凭据：绝不入库
+*_auth.json
+*_token.json
+fawvw_auth.json
+env.yaml
+.env

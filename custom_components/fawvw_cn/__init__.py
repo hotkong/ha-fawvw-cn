@@ -1,0 +1,70 @@
+"""Setup for the FAW-Volkswagen (一汽大众) integration."""
+
+from __future__ import annotations
+
+import logging
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+
+from .const import (
+    CONF_AMAP_KEY,
+    CONF_CLIENT_ID,
+    CONF_GEOCODE_PROVIDER,
+    CONF_SCAN_INTERVAL,
+    DEFAULT_FAL_BASE,
+    DEFAULT_GEOCODE_PROVIDER,
+    DEFAULT_MAL_BASE,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+)
+from .coordinator import FawvwCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BUTTON, Platform.DEVICE_TRACKER]
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    data = entry.data
+    options = entry.options
+    client_id = str(data.get(CONF_CLIENT_ID) or "")
+    if not client_id:
+        raise ConfigEntryAuthFailed(
+            "client_id 未配置；请在集成里重新认证并填写协议参数"
+        )
+    coordinator = FawvwCoordinator(
+        hass,
+        config_entry=entry,
+        refresh_token=data["refresh_token"],
+        client_id=client_id,
+        vin=data["vin"],
+        mal_base=data.get("mal_base") or DEFAULT_MAL_BASE,
+        fal_base=data.get("fal_base") or DEFAULT_FAL_BASE,
+        scan_interval=int(options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)),
+        geocode_provider=str(
+            options.get(CONF_GEOCODE_PROVIDER, DEFAULT_GEOCODE_PROVIDER)
+        ),
+        amap_key=str(options.get(CONF_AMAP_KEY, "") or ""),
+        device_name=data.get("device_name") or "一汽大众",
+        model_name=data.get("model_name") or "",
+    )
+    await coordinator.async_config_entry_first_refresh()
+
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_update_options))
+    return True
+
+
+async def _async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        hass.data[DOMAIN].pop(entry.entry_id, None)
+    return unload_ok

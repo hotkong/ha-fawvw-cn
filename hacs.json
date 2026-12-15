@@ -1,0 +1,6 @@
+{
+  "name": "一汽大众车况",
+  "domains": ["fawvw_cn"],
+  "render_readme": true,
+  "homeassistant": "2025.1.0"
+}

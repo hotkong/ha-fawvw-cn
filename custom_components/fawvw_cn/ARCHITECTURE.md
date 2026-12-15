@@ -1,0 +1,58 @@
+# 架构与代码地图（fawvw_cn v0.1.0）
+
+> 这是当前版本的实现说明；接口与签名细节见项目私有文档（工作区 `docs/集成/一汽大众车况/`）。
+
+## 文件职责
+
+| 文件 | 职责 |
+|---|---|
+| `manifest.json` | 集成元数据：`domain=fawvw_cn`、`config_flow`、`iot_class=cloud_polling`、`version=0.1.0` |
+| `const.py` | 域名、端点、App 版本头、配置项默认值、12 个常规传感器规格（`SENSORS`）；不内置密钥或设备标识 |
+| `sign.py` | 纯 Python SM3 / HMAC-SM3 + PBKDF2，生成 `x-fawvw-sign`；签名密钥由配置项传入 |
+| `oneapp.py` | oneapp-api：验证码登录、用 accessToken 换 idToken；统一带签名与 App 头（Did/密钥由配置项传入） |
+| `api.py` | aiohttp 客户端：mbboauth 换票/刷新、车辆列表、status、position；响应解析、GCJ-02↔WGS-84、剩余量取反 |
+| `geocode.py` | 逆地理编码：高德 / OSM / auto / none，带缓存、OSM 限速 |
+| `coordinator.py` | 300s 轮询；access_token 提前 120s 刷新、401 强制刷新一次；refresh_token 轮换时写回 entry；refresh 失效抛 `ConfigEntryAuthFailed` |
+| `config_flow.py` | 添加/重新认证单屏表单（手机号+验证码+Client ID+签名密钥，高级折叠：VIN/Did/轮询间隔）；选项流程 |
+| `__init__.py` | setup/unload、按平台转发、选项变更 reload |
+| `entity.py` | 共享 `device_info` + `FawvwEntity` 基类 |
+| `sensor.py` | 12 个常规传感器 + 数据更新 + 位置·地址 + 原始状态（默认禁用） |
+| `device_tracker.py` | GPS 主实体（`_attr_name=None`） |
+| `button.py` | 刷新车况（后台任务，挡连点） |
+| `diagnostics.py` | 脱敏诊断导出 |
+| `strings.json` / `translations/{en,zh-Hans}.json` | 配置流程与选项文案，三份键对齐 |
+| `brand/` | 品牌图标 |
+
+## 数据流
+
+```
+config_flow（手机号+验证码）
+  → oneapp.login_by_verification_code → accessToken
+  → oneapp.get_id_token → idToken
+  → api.exchange_id_token → MBB access_token(1h) + refresh_token(~5.5 月)
+  → 取车辆 VIN / 校验 status
+  → config entry.data
+
+coordinator（每 300s）
+  → 需要时 api.refresh_access（refresh_token 轮换则写回 entry）
+  → api.get_status  → parse_status  → status dict（含 raw）
+  → api.get_position → parse_position（GCJ-02→WGS-84）
+  → geocode（坐标变化时）
+  → hass.data[DOMAIN][entry_id] → 实体
+```
+
+## 实体
+
+- **常规传感器（12）**：`mileage`、`fuel_level`、`range_primary`、`range_combined`、`outside_temp_c`、`oil_level_pct`、`oil_level_l`、`speed`、`oil_service_km`、`oil_service_days`、`inspection_km`、`inspection_days`。`unique_id = <VIN>_<key>`。
+- **数据更新**：coordinator 最近一次成功轮询时间（diagnostic）。
+- **位置·地址**：逆地理编码结果，解析失败时退回 `lat, lon`。
+- **原始状态**：`textId -> value` 全量属性，diagnostic + 默认禁用。
+- **device_tracker**：WGS-84 坐标；属性含 `gcj02`、`address`、`position_ts`。
+- **刷新车况**：手动触发 coordinator 刷新。
+
+## 约定
+
+- 所有实体归属同一个设备（`identifiers={(DOMAIN, VIN)}`），`has_entity_name=True`。
+- 车况接口里 `interval.*` 返回的是**负的剩余量**，解析时取反：未到期为正，超期才为负。
+- 温度字段单位是 dK（`/10` 得 °C，再减 273.15）。
+- `0xFFFF` 等哨兵值目前未统一处理（部分字段由 `None`/能力集缺失体现）。

@@ -1,0 +1,12 @@
+{
+  "domain": "fawvw_cn",
+  "name": "一汽大众车况",
+  "version": "0.1.0",
+  "config_flow": true,
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "documentation": "https://github.com/hotkong/ha-fawvw-cn",
+  "issue_tracker": "https://github.com/hotkong/ha-fawvw-cn/issues",
+  "codeowners": ["@hotkong"],
+  "requirements": []
+}

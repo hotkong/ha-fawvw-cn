@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0A2A66"/>
+      <stop offset="1" stop-color="#001A3D"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <circle cx="256" cy="172" r="138" fill="none" stroke="#FFFFFF" stroke-width="20"/>
+  <text x="256" y="172" text-anchor="middle" dominant-baseline="central"
+        font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="150"
+        fill="#FFFFFF">VW</text>
+  <text x="256" y="376" text-anchor="middle" dominant-baseline="central"
+        font-family="'Microsoft YaHei', 'PingFang SC', sans-serif" font-weight="700"
+        font-size="76" fill="#FFFFFF">一汽大众</text>
+  <text x="256" y="448" text-anchor="middle" dominant-baseline="central"
+        font-family="'Arial Narrow', Arial, Helvetica, sans-serif" font-weight="700" font-size="37.5"
+        fill="#FFFFFF">FAW-VOLKSWAGEN</text>
+</svg>

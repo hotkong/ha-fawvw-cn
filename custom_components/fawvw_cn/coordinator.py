@@ -1,0 +1,177 @@
+"""Coordinator: in-place MBB token refresh + poll status/position."""
+
+from __future__ import annotations
+
+import logging
+import time
+from datetime import timedelta
+from typing import Any
+
+import aiohttp
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .api import (
+    FawvwApiError,
+    get_position,
+    get_status,
+    jwt_exp,
+    now_expiry,
+    parse_position,
+    parse_status,
+    refresh_access,
+)
+from .const import (
+    DEFAULT_FAL_BASE,
+    DEFAULT_GEOCODE_PROVIDER,
+    DEFAULT_MAL_BASE,
+    DOMAIN,
+)
+from .geocode import async_reverse_geocode
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """轮询车况；access_token 过期前自动用 refresh_token 续期。"""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        *,
+        config_entry: ConfigEntry | None = None,
+        refresh_token: str,
+        client_id: str,
+        vin: str,
+        mal_base: str = DEFAULT_MAL_BASE,
+        fal_base: str = DEFAULT_FAL_BASE,
+        scan_interval: int = 300,
+        geocode_provider: str = DEFAULT_GEOCODE_PROVIDER,
+        amap_key: str = "",
+        device_name: str = "一汽大众",
+        model_name: str = "",
+    ) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=DOMAIN,
+            update_interval=timedelta(seconds=scan_interval),
+        )
+        self._session = async_get_clientsession(hass)
+        self.config_entry = config_entry
+        self.refresh_token = refresh_token
+        self.client_id = client_id
+        self.vin = vin
+        self.mal_base = mal_base or DEFAULT_MAL_BASE
+        self.fal_base = fal_base or DEFAULT_FAL_BASE
+        self.device_name = device_name
+        self.model_name = model_name
+        self._geocode_provider = geocode_provider
+        self._amap_key = amap_key
+        self.address: str | None = None
+        self._address_key: tuple[float, float] | None = None
+        self._address_ts: float = 0.0
+        self.access_token = ""
+        self.access_exp = 0.0
+        self.last_ok_ts = 0.0
+
+    # ------------------------------------------------------------------ token
+    async def _async_refresh_token(self) -> None:
+        try:
+            data = await refresh_access(
+                self._session, self.refresh_token, self.client_id
+            )
+        except FawvwApiError as err:
+            # refresh_token 过期/失效 → 让 HA 自动进入重新认证（reauth）流程
+            if err.status in (400, 401, 403):
+                raise ConfigEntryAuthFailed(
+                    f"refresh_token 失效，需要重新认证: {err}"
+                ) from err
+            raise
+        self.access_token = data["access_token"]
+        self.access_exp = jwt_exp(self.access_token) or now_expiry(data)
+        new_refresh = data.get("refresh_token")
+        if new_refresh and new_refresh != self.refresh_token:
+            # 少数情况下服务器会轮换 refresh_token：写回 entry，保证重启后仍用最新的
+            self.refresh_token = new_refresh
+            if self.config_entry is not None:
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry,
+                    data={**dict(self.config_entry.data), "refresh_token": new_refresh},
+                )
+                _LOGGER.debug("fawvw: rotated refresh_token persisted to entry")
+        _LOGGER.debug("fawvw: access token refreshed, exp=%s", self.access_exp)
+
+    async def _async_ensure_token(self, force: bool = False) -> None:
+        if not force and self.access_token and self.access_exp > time.time() + 120:
+            return
+        await self._async_refresh_token()
+
+    async def async_address(self, latitude: float, longitude: float) -> str | None:
+        """逆地理编码（带缓存；失败不影响定位）。"""
+        return await async_reverse_geocode(
+            self.hass, self._geocode_provider, self._amap_key, latitude, longitude
+        )
+
+    async def _async_resolve_address(self, position: dict[str, Any] | None) -> None:
+        """坐标变化时做一次逆地理编码，结果缓存到 self.address 供传感器读取。"""
+        if not position:
+            return
+        try:
+            lat = float(position.get("latitude"))
+            lon = float(position.get("longitude"))
+        except (TypeError, ValueError):
+            return
+        key = (round(lat, 3), round(lon, 3))
+        now = time.time()
+        if key == self._address_key:
+            # 同一坐标已有地址就不再问；上次失败时按 1 小时节流重试
+            if self.address or now - self._address_ts < 3600:
+                return
+        self._address_key = key
+        self._address_ts = now
+        try:
+            address = await self.async_address(lat, lon)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            _LOGGER.debug("fawvw: reverse geocode failed: %s", err)
+            return
+        if address:
+            self.address = address
+
+    # ------------------------------------------------------------------ 轮询
+    async def _async_update_data(self) -> dict[str, Any]:
+        try:
+            await self._async_ensure_token()
+            try:
+                status_payload = await get_status(
+                    self._session, self.access_token, self.vin, self.mal_base
+                )
+            except FawvwApiError as err:
+                if err.status != 401:
+                    raise
+                # token 失效：强制换一次再试
+                await self._async_ensure_token(force=True)
+                status_payload = await get_status(
+                    self._session, self.access_token, self.vin, self.mal_base
+                )
+            status = parse_status(status_payload)
+
+            position: dict[str, Any] | None = None
+            try:
+                pos_payload = await get_position(
+                    self._session, self.access_token, self.vin, self.mal_base
+                )
+                position = parse_position(pos_payload)
+            except (FawvwApiError, aiohttp.ClientError, TimeoutError) as err:
+                _LOGGER.debug("fawvw: position failed: %s", err)
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise UpdateFailed(f"connection error: {err}") from err
+        except FawvwApiError as err:
+            raise UpdateFailed(str(err)) from err
+
+        self.last_ok_ts = time.time()
+        await self._async_resolve_address(position)
+        return {"status": status, "position": position}

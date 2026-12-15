@@ -1,0 +1,87 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "一汽大众车况",
+        "description": "**先在 App 里点「获取验证码」，但不要在 App 里提交。**\n- 打开一汽大众 App → 登录页 → 输入手机号 → 点「获取验证码」\n- **不要提交**，把收到的 6 位验证码填到下面\n\n发验证码目前要在 App 里操作；登录和之后的自动续期由集成完成。下面的协议参数本仓库不内置，需要自行填写。如果已经有条目，重新填写会更新该条目，不必先删除。",
+        "sections": {
+          "account": {
+            "name": "账号",
+            "data": {
+              "mobile": "手机号",
+              "verification_code": "短信验证码",
+              "client_id": "Client ID（协议参数）",
+              "sign_secret": "App 签名密钥"
+            },
+            "data_description": {
+              "mobile": "App 登录用的手机号",
+              "verification_code": "发到手机上的 6 位验证码；在 App 里点获取，但不要提交",
+              "client_id": "mbboauth 的 X-Client-Id（App 全局固定值；本仓库不内置）",
+              "sign_secret": "oneapp-api 请求签名用的密钥（本仓库不内置）"
+            }
+          },
+          "advanced": {
+            "name": "高级（可选）",
+            "data": {
+              "vin": "VIN（留空自动取账号下第一辆车）",
+              "did": "App Did（可选）",
+              "scan_interval": "轮询间隔（秒）"
+            },
+            "data_description": {
+              "vin": "留空会自动取账号下的第一辆车",
+              "did": "形如 VW_APP_<型号>_<设备串>_Android12_4.29.0；留空自动生成，登录失败时填发码那台 App 的 Did",
+              "scan_interval": "默认 300 秒，最小 60 秒"
+            }
+          }
+        }
+      },
+      "reauth_confirm": {
+        "title": "重新认证 · 一汽大众",
+        "description": "登录凭据已过期，需要重新登录。\n\n先在手机 App 里进入「短信验证码登录」点「获取验证码」（不要在 App 里提交），然后把手机号和收到的验证码填到这里。协议参数本仓库不内置，缺失或变更时请一并填写。\n\n当前条目：{title}",
+        "data": {
+          "mobile": "手机号",
+          "verification_code": "短信验证码",
+          "client_id": "Client ID（协议参数）",
+          "sign_secret": "App 签名密钥",
+          "did": "App Did（可选）"
+        },
+        "data_description": {
+          "mobile": "App 登录用的手机号",
+          "verification_code": "发到手机上的验证码；在 App 里点获取，但不要提交",
+          "client_id": "mbboauth 的 X-Client-Id（App 全局固定值；本仓库不内置）",
+          "sign_secret": "oneapp-api 请求签名用的密钥（本仓库不内置）",
+          "did": "留空沿用条目里已有的 Did；登录失败时再填 App 的 Did"
+        }
+      }
+    },
+    "error": {
+      "need_mobile": "请填写手机号",
+      "invalid_code": "短信验证码无效或登录失败",
+      "invalid_auth": "换票失败：token 无效或已过期",
+      "cannot_connect": "连接失败或车况接口返回错误",
+      "no_vehicle": "该账号下没有车辆",
+      "missing_settings": "请填写 Client ID 与签名密钥"
+    },
+    "abort": {
+      "already_configured": "该车辆已配置",
+      "reauth_successful": "登录成功，已有条目已更新"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "一汽大众 选项",
+        "data": {
+          "scan_interval": "轮询间隔（秒）",
+          "geocode_provider": "反向地理编码（位置→地址）",
+          "amap_key": "高德 Web 服务 Key（可选）"
+        },
+        "data_description": {
+          "scan_interval": "默认 300 秒，最小 60 秒",
+          "geocode_provider": "auto=有 Key 用高德，否则 OSM；amap=高德；osm=OpenStreetMap；none=关闭",
+          "amap_key": "填了才会用高德；填高德 Web 服务 Key（不是 JS API Key）"
+        }
+      }
+    }
+  }
+}
