@@ -35,6 +35,16 @@ HACS → 自定义仓库 → 添加 `https://github.com/hotkong/ha-fawvw-cn` →
 
 这些值需要从对应版本的官方 App 中提取（本项目按 App 4.29.0 适配）；App 升级后可能需要重新获取。请勿把它们提交到公开仓库、群聊或 Issue。
 
+### 协议参数去哪里取（只指路，不含密钥值）
+
+详细提取过程、验证方法和排错见 [`docs/obtaining-parameters.md`](./docs/obtaining-parameters.md)。
+
+- **Client ID**：抓一次自己 App 的登录/换票请求，看请求头 `X-Client-Id`（mbboauth）；也可以在 App 的私有数据/内存里找 `CARNETLIB_CLIENTID` 相关键。它是 App 全局固定值，不是账号凭据。
+- **App Did**：同一批请求的 `Did` 头，形如 `VW_APP_<型号>_<设备串>_Android12_4.29.0`；也可以先留空让集成生成，短信登录失败时再填「发验证码那台 App」的 Did。
+- **App signing secret**：不在网络流量里，需要分析 App 4.29.0 的 `libnative-lib.so`，从 `getSignAuthSecretKey` 的解密逻辑提取；本项目不提供现成的自动提取工具。
+- **背景参考**：`hytaoist/faw-vw-auto`（已归档，旧登录接口）、`its-me-prash/vwgroup-connect-ha`（欧盟 VAG，仅架构参考，中国区不适用）。
+- App 有加固与证书固定，普通代理抓包通常看不到明文业务请求；提取需要能读取自己 App 私有数据 / native 库的调试环境。请只操作自己的账号和车辆。
+
 ## 登录与续期
 
 - 登录方式只有一种：**手机号 + 短信验证码** + 上面的协议参数。当前发码仍要在官方 App 里点一下（网关要求的 `securityCode` 尚未在集成内复现）；登录和之后的小时级 token 续期由集成完成。
