@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import (
@@ -33,6 +34,7 @@ from .const import (
 from .geocode import async_reverse_geocode
 
 _LOGGER = logging.getLogger(__name__)
+_STORAGE_VERSION = 1
 
 
 class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -77,6 +79,30 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.access_token = ""
         self.access_exp = 0.0
         self.last_ok_ts = 0.0
+        entry_key = config_entry.entry_id if config_entry is not None else vin
+        self._store = Store(
+            hass, _STORAGE_VERSION, f"{DOMAIN}_{entry_key}_last_location"
+        )
+        self._stored_position: dict[str, Any] | None = None
+        self._stored_address: str | None = None
+
+    async def async_restore_last_location(self) -> None:
+        """恢复上次有效位置（重启后仍能显示最后已知位置）。"""
+        try:
+            stored = await self._store.async_load() or {}
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("fawvw: load last location failed: %s", err)
+            return
+        position = stored.get("position")
+        if not isinstance(position, dict):
+            return
+        if position.get("latitude") is None or position.get("longitude") is None:
+            return
+        self._stored_position = position
+        address = stored.get("address")
+        if isinstance(address, str) and address:
+            self._stored_address = address
+            self.address = address
 
     # ------------------------------------------------------------------ token
     async def _async_refresh_token(self) -> None:
@@ -159,7 +185,7 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             status = parse_status(status_payload)
 
-            previous_position = (self.data or {}).get("position")
+            previous_position = (self.data or {}).get("position") or self._stored_position
             position: dict[str, Any] | None = previous_position
             position_stale = False
             try:
@@ -183,6 +209,17 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self.last_ok_ts = time.time()
         await self._async_resolve_address(position)
+        if position and (
+            position != self._stored_position or self.address != self._stored_address
+        ):
+            self._stored_position = position
+            self._stored_address = self.address
+            try:
+                await self._store.async_save(
+                    {"position": position, "address": self.address}
+                )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("fawvw: save last location failed: %s", err)
         return {
             "status": status,
             "position": position,

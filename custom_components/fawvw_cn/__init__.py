@@ -51,6 +51,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         device_name=data.get("device_name") or "一汽大众",
         model_name=data.get("model_name") or "",
     )
+    await coordinator.async_restore_last_location()
     await coordinator.async_config_entry_first_refresh()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
