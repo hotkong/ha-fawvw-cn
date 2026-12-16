@@ -1,7 +1,7 @@
 # 一汽大众车况（fawvw_cn）
 
 > Home Assistant 自定义集成：把一汽大众（FAW-Volkswagen）车辆的云端车况接入 HA。
-> **状态：v0.1.3（2026-12-16）**，已在 Home Assistant 上以「手机号 + 短信验证码」方式登录并稳定轮询。
+> **状态：v0.2.0（2026-12-17）**，已在 Home Assistant 上以「手机号 + 短信验证码」方式登录并稳定轮询；短信验证码默认在官方 App 里点「获取验证码」（**可选增强**：填 VRF 私钥后可由集成自己发送）。
 > **仓库**：[hotkong/ha-fawvw-cn](https://github.com/hotkong/ha-fawvw-cn) ｜ **安装**：HACS 自定义仓库
 > 只读集成：读取车况与定位，不含远程控制。
 
@@ -35,6 +35,7 @@ HACS → 自定义仓库 → 添加 `https://github.com/hotkong/ha-fawvw-cn` →
 |---|---|---|
 | Client ID | 是 | mbboauth 请求头 `X-Client-Id`；App 4.29.0 的全局固定值 |
 | App signing secret | 是 | oneapp-api 的 `x-fawvw-sign` 签名密钥（PBKDF2-HMAC-SHA256 + HMAC-SM3 用） |
+| VRF private key | 否 | 可选增强：App 发短信时生成 `securityCode` 的 RSA 私钥（PKCS#8 base64）。填了它且表单里验证码留空 → 集成自己发短信；不填则照旧在 App 里点「获取验证码」。本仓库不内置 |
 | App Did | 否 | 形如 `VW_APP_<型号>_<设备串>_Android12_4.29.0`；留空会按安装自动生成。若短信登录失败，填「发验证码那台 App」的 Did |
 
 这些值需要从对应版本的官方 App 中提取（本项目按 App 4.29.0 适配）；App 升级后可能需要重新获取。请勿把它们提交到公开仓库、群聊或 Issue。
@@ -46,12 +47,16 @@ HACS → 自定义仓库 → 添加 `https://github.com/hotkong/ha-fawvw-cn` →
 - **Client ID**：抓一次自己 App 的登录/换票请求，看请求头 `X-Client-Id`（mbboauth）；也可以在 App 的私有数据/内存里找 `CARNETLIB_CLIENTID` 相关键。它是 App 全局固定值，不是账号凭据。
 - **App Did**：同一批请求的 `Did` 头，形如 `VW_APP_<型号>_<设备串>_Android12_4.29.0`；也可以先留空让集成生成，短信登录失败时再填「发验证码那台 App」的 Did。
 - **App signing secret**：不在网络流量里，需要分析 App 4.29.0 的 `libnative-lib.so`，从 `getSignAuthSecretKey` 的解密逻辑提取；本项目不提供现成的自动提取工具。
+- **VRF private key（可选）**：同一 native 库里 `getSafeKey` / `getSafeVrfKey` 解密出的一段 Base64（PKCS#8 RSA 私钥，2048 位）；提交发码时用它生成 `securityCode`。不填也能用：照旧在官方 App 里点「获取验证码」即可。
 - **背景参考**：`hytaoist/faw-vw-auto`（已归档，旧登录接口）、`its-me-prash/vwgroup-connect-ha`（欧盟 VAG，仅架构参考，中国区不适用）。
 - App 有加固与证书固定，普通代理抓包通常看不到明文业务请求；提取需要能读取自己 App 私有数据 / native 库的调试环境。请只操作自己的账号和车辆。
 
 ## 登录与续期
 
-- 登录方式只有一种：**手机号 + 短信验证码** + 上面的协议参数。当前发码仍要在官方 App 里点一下（网关要求的 `securityCode` 尚未在集成内复现）；登录和之后的小时级 token 续期由集成完成。
+- 登录方式只有一种：**手机号 + 短信验证码** + 上面的协议参数。取验证码有两种方式：
+  - **默认（App 取码）**：在官方 App 里点「获取验证码」，把收到的验证码填进表单（和以前完全一样，单屏一步登录）；
+  - **可选（集成发码）**：在「高级」里填 VRF 私钥、验证码留空 → 提交后集成自己发短信，下一步填验证码。
+- 登录和之后的小时级 token 续期由集成完成。
 - 登录后拿到 `idToken`，再换 MBB `access_token`（1 小时）+ `refresh_token`（约 5.5 个月）。
 - `refresh_token` 过期/失效（HTTP 400/401/403）→ HA 自动进入重新认证；成功后更新原条目并 reload，不需要删除集成。
 - 已有条目时再次提交添加表单会**就地更新**，不会产生重复实体。
@@ -72,7 +77,6 @@ HACS → 自定义仓库 → 添加 `https://github.com/hotkong/ha-fawvw-cn` →
 
 ## 已知限制
 
-- **发码仍依赖 App**：集成内发码需要 VRF 生成的 `securityCode`，尚未复现；只影响「获取验证码」这一步。
 - **只读**：没有门锁、空调等控制。
 - **单辆车**：当前配置条目只跟踪一个 VIN（多车尚未实现）。
 - **门窗/车锁 binary_sensor 尚未实现**：原始状态里有 `door_closed` / `door_locked` / `window_closed` 等字段，枚举值尚未逐个确认。

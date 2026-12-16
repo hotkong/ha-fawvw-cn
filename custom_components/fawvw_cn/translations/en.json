@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "FAW-VW vehicle status",
-        "description": "**Get the code in the App, but do not submit it there.**\n- Open the FAW-VW App -> sign-in screen -> enter your phone number -> tap \"Get code\"\n- **Do not submit**; copy the 6-digit code below\n\nRequesting the code is done in the App for now; login and automatic renewal are handled by the integration. The protocol parameters below are not included in this repository. If an entry already exists, submitting this form updates it (no need to delete it first).",
+        "description": "**Two ways to get the SMS code:**\n- Default: request it in the FAW-VW App and enter the code under \"SMS verification code\"\n- Optional: paste your VRF private key under Advanced and leave the code empty - the integration sends the SMS itself; you enter the code on the next step\n\nThe protocol parameters are not included in this repository. If an entry already exists, submitting this form updates it (no need to delete it first).",
         "sections": {
           "account": {
             "name": "Account",
@@ -15,7 +15,7 @@
             },
             "data_description": {
               "mobile": "The phone number you use to sign in to the App.",
-              "verification_code": "The 6-digit code sent to your phone; request it in the App but do not submit it there.",
+              "verification_code": "The 6-digit code sent to your phone; leave empty if you provide the VRF private key.",
               "client_id": "The X-Client-Id used by mbboauth (app-wide; not included in this repository).",
               "sign_secret": "The secret used to sign oneapp-api requests (not included in this repository)."
             }
@@ -25,11 +25,13 @@
             "data": {
               "vin": "VIN (leave empty to use the first vehicle)",
               "did": "App Did (optional)",
+              "vrf_key": "VRF private key (optional)",
               "scan_interval": "Scan interval (seconds)"
             },
             "data_description": {
               "vin": "Leave empty to automatically use the first vehicle on the account.",
-              "did": "VW_APP_<model>_<device>_Android12_4.29.0. Leave empty to auto-generate; if SMS login fails, use the Did of the App instance that requested the code.",
+              "did": "VW_APP_<model>_<device>_Android12_4.29.0. Leave empty to auto-generate.",
+              "vrf_key": "The App's VRF RSA private key (PKCS#8 base64). Leave empty to request the code in the App; fill it (with the code left empty) to let the integration send the SMS code itself.",
               "scan_interval": "Default 300 seconds, minimum 60."
             }
           }
@@ -37,20 +39,62 @@
       },
       "reauth_confirm": {
         "title": "Re-authenticate FAW-VW",
-        "description": "Your credentials have expired. Sign in again.\n\nFirst open the App's SMS login screen and tap \"Get code\" (do not submit it there), then enter your phone number and the received code here. Protocol parameters are not included in this repository; fill them in if they are missing or have changed.\n\nEntry: {title}",
+        "description": "Your credentials have expired. Sign in again.\n\nEnter the code you received in the App; or provide the VRF private key with the code left empty and the integration will send the SMS code. Protocol parameters are not included in this repository; fill them in if they are missing or have changed.\n\nEntry: {title}",
         "data": {
           "mobile": "Phone number",
-          "verification_code": "SMS verification code",
+          "verification_code": "SMS verification code (empty = auto-send)",
           "client_id": "Client ID",
           "sign_secret": "App signing secret",
+          "vrf_key": "VRF private key (optional)",
           "did": "App Did (optional)"
         },
         "data_description": {
           "mobile": "The phone number you use to sign in to the App.",
-          "verification_code": "The code sent to your phone; request it in the App but do not submit it there.",
+          "verification_code": "The code sent to your phone; leave empty if you provide the VRF private key.",
           "client_id": "The X-Client-Id used by mbboauth (app-wide; not included in this repository).",
           "sign_secret": "The secret used to sign oneapp-api requests (not included in this repository).",
-          "did": "Leave empty to keep the existing Did; required only if SMS login fails."
+          "vrf_key": "Leave as-is to keep the stored value; fill it (code empty) to let the integration send the SMS code.",
+          "did": "Leave empty to keep the existing Did."
+        }
+      },
+      "verify": {
+        "title": "Enter SMS code",
+        "description": "Enter the code you received in the FAW-VW App.",
+        "data": {
+          "verification_code": "SMS verification code"
+        },
+        "data_description": {
+          "verification_code": "The code sent to your phone."
+        }
+      },
+      "reauth_verify": {
+        "title": "Enter SMS code",
+        "description": "Enter the code you received in the FAW-VW App.",
+        "data": {
+          "verification_code": "SMS verification code"
+        },
+        "data_description": {
+          "verification_code": "The code sent to your phone."
+        }
+      },
+      "verify_sent": {
+        "title": "Enter SMS code",
+        "description": "The integration sent the code to {mobile}. Enter the code you received.",
+        "data": {
+          "verification_code": "SMS verification code"
+        },
+        "data_description": {
+          "verification_code": "The code sent to your phone."
+        }
+      },
+      "reauth_verify_sent": {
+        "title": "Enter SMS code",
+        "description": "The integration sent the code to {mobile}.",
+        "data": {
+          "verification_code": "SMS verification code"
+        },
+        "data_description": {
+          "verification_code": "The code sent to your phone."
         }
       }
     },
@@ -60,7 +104,10 @@
       "invalid_auth": "Token exchange failed",
       "cannot_connect": "Connection or status API failed",
       "no_vehicle": "No vehicle found",
-      "missing_settings": "Enter the client ID and signing secret"
+      "missing_settings": "Enter the client ID and signing secret",
+      "send_code_failed": "Failed to send the SMS code (wrong number? or too frequent).",
+      "invalid_vrf_key": "Invalid VRF private key (expected PKCS#8 base64)",
+      "need_code_or_vrf_key": "Enter the SMS code, or provide the VRF private key (Advanced) so the integration can send it"
     },
     "abort": {
       "already_configured": "Vehicle already configured",

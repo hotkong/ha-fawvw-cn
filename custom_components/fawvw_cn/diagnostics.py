@@ -20,6 +20,7 @@ _SENSITIVE_KEYS = (
     "mobile",
     "client_id",
     "sign_secret",
+    "vrf_key",
     "did",
 )
 

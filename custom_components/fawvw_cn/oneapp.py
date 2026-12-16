@@ -19,6 +19,7 @@ import aiohttp
 
 from .const import ONAPP_BASE
 from .sign import sign_query
+from .vrf import generate_security_code
 
 
 class OneAppError(Exception):
@@ -127,3 +128,26 @@ async def get_id_token(
         secret=secret,
     )
     return str(data.get("idToken") or "")
+
+
+async def send_verification_code(
+    session: aiohttp.ClientSession,
+    mobile: str,
+    *,
+    did: str,
+    secret: str,
+    vrf_key: str,
+) -> dict[str, Any]:
+    """匿名发送短信验证码（securityCode 由本地 VRF 生成，见 vrf.py）。"""
+    return await _request(
+        session,
+        "POST",
+        "/account/code/sendVerificationCodeByAnonymous/v1",
+        payload={
+            "mobile": mobile,
+            "securityCode": generate_security_code(did, vrf_key),
+            "type": "LOGIN_OR_REGISTER_BY_VERIFICATION_CODE",
+        },
+        did=did,
+        secret=secret,
+    )

@@ -1,15 +1,18 @@
 """Config flow：手机号 + 短信验证码，一步接入；支持过期后重新认证（reauth）。
 
-流程：
-  1. 在 App 里点一次「获取验证码」（发码需要 App 的 securityCode，集成暂时不自己发）
-  2. 在集成里填手机号 + 验证码
-  3. POST /account/login/loginByVerificationCode/v1 → accessToken
-     → GET /account/token/getIdToken/v1 → idToken
-     → mbboauth grant_type=id_token → MBB refresh_token
-  4. 取车辆/校验 status → 写 config entry
+两种取码方式（同一个表单）：
+  - 默认（App 取码）：在官方 App 里点「获取验证码」，把收到的验证码填进表单 → 直接登录。
+  - 可选（集成发码）：在「高级」里填 **VRF 私钥**、验证码留空 → 提交后集成自己发短信，
+    下一步再填验证码。
+
+之后：
+  POST /account/login/loginByVerificationCode/v1 → accessToken
+  → GET /account/token/getIdToken/v1 → idToken
+  → mbboauth grant_type=id_token → MBB refresh_token
+  → 取车辆/校验 status → 写 config entry
 
 如果已有条目，重新填写会**就地更新**（不报 already_configured）。
-refresh_token 过期时 coordinator 抛 ConfigEntryAuthFailed，HA 会自动进入 reauth 流程（同一个表单）。
+refresh_token 过期时 coordinator 抛 ConfigEntryAuthFailed，HA 会自动进入 reauth 流程。
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from .const import (
     CONF_GEOCODE_PROVIDER,
     CONF_SCAN_INTERVAL,
     CONF_SIGN_SECRET,
+    CONF_VRF_KEY,
     DEFAULT_FAL_BASE,
     DEFAULT_GEOCODE_PROVIDER,
     DEFAULT_MAL_BASE,
@@ -47,7 +51,12 @@ from .const import (
     GEOCODE_PROVIDERS,
     MIN_SCAN_INTERVAL,
 )
-from .oneapp import OneAppError, get_id_token, login_by_verification_code
+from .oneapp import (
+    OneAppError,
+    get_id_token,
+    login_by_verification_code,
+    send_verification_code,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,16 +75,22 @@ def _flatten(user_input: dict[str, Any]) -> dict[str, Any]:
     return flat
 
 
+def _generate_did() -> str:
+    return f"VW_APP_HA_{uuid.uuid4().hex[:16]}_Android12_4.29.0"
+
+
 def _user_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
-    """单屏表单：account 必填；advanced 折叠。"""
+    """单屏表单：account 必填；advanced 折叠（VRF 私钥在这里，可留空）。"""
     values = defaults or {}
     return vol.Schema(
         {
             vol.Required(_SECTION_ACCOUNT): section(
                 vol.Schema(
                     {
-                        vol.Required("mobile", default=str(values.get("mobile") or "")): str,
                         vol.Required(
+                            "mobile", default=str(values.get("mobile") or "")
+                        ): str,
+                        vol.Optional(
                             "verification_code",
                             default=str(values.get("verification_code") or ""),
                         ): str,
@@ -90,7 +105,13 @@ def _user_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                         vol.Optional(
                             "vin", default=str(values.get("vin") or "")
                         ): str,
-                        vol.Optional(CONF_DID): str,
+                        vol.Optional(
+                            CONF_DID, default=str(values.get(CONF_DID) or "")
+                        ): str,
+                        vol.Optional(
+                            CONF_VRF_KEY,
+                            default=str(values.get(CONF_VRF_KEY) or ""),
+                        ): str,
                         vol.Optional(
                             CONF_SCAN_INTERVAL,
                             default=values.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
@@ -103,16 +124,24 @@ def _user_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
     )
 
 
+def _verify_schema() -> vol.Schema:
+    """集成发码后的第 2 步：短信验证码。"""
+    return vol.Schema({vol.Required("verification_code"): str})
+
+
 def _reauth_schema(entry_data: dict[str, Any]) -> vol.Schema:
-    """重新认证表单：手机号 + 验证码 + 登录所需协议参数。"""
+    """重新认证表单：手机号 + 验证码（可留空→用 VRF 私钥自动发）+ 协议参数。"""
     return vol.Schema(
         {
             vol.Required("mobile", default=str(entry_data.get("mobile") or "")): str,
-            vol.Required("verification_code"): str,
+            vol.Optional("verification_code"): str,
             vol.Required(
                 CONF_CLIENT_ID, default=str(entry_data.get(CONF_CLIENT_ID) or "")
             ): str,
             vol.Required(CONF_SIGN_SECRET): str,
+            vol.Optional(
+                CONF_VRF_KEY, default=str(entry_data.get(CONF_VRF_KEY) or "")
+            ): str,
             vol.Optional(
                 CONF_DID, default=str(entry_data.get(CONF_DID) or "")
             ): str,
@@ -120,24 +149,74 @@ def _reauth_schema(entry_data: dict[str, Any]) -> vol.Schema:
     )
 
 
+def _reauth_verify_schema() -> vol.Schema:
+    return vol.Schema({vol.Required("verification_code"): str})
+
+
 class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._mobile = ""
+        self._flat: dict[str, Any] = {}
+        self._auto_sent = False
+
+    # ------------------------------------------------------------------ 首次配置
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             flat = _flatten(user_input)
             mobile = str(flat.get("mobile") or "").strip()
+            client_id = str(flat.get(CONF_CLIENT_ID) or "").strip()
+            sign_secret = str(flat.get(CONF_SIGN_SECRET) or "").strip()
+            vrf_key = str(flat.get(CONF_VRF_KEY) or "").strip()
             code = str(flat.get("verification_code") or "").strip()
             if not mobile:
                 errors["base"] = "need_mobile"
-            elif not code:
+            elif not client_id or not sign_secret:
+                errors["base"] = "missing_settings"
+            elif not code and not vrf_key:
+                # 既没有 App 里取到的验证码，也没有 VRF 私钥
+                errors["base"] = "need_code_or_vrf_key"
+            else:
+                did = str(flat.get(CONF_DID) or "").strip() or _generate_did()
+                flat[CONF_DID] = did
+                flat[CONF_VRF_KEY] = vrf_key
+                self._mobile = mobile
+                self._flat = flat
+                if code:
+                    # 原流程（App 取码）：直接登录
+                    self._auto_sent = False
+                    return await self.async_step_verify({"verification_code": code})
+                # 可选流程：集成自己发码
+                if await self._async_send_code(
+                    mobile, did, sign_secret, vrf_key, errors
+                ):
+                    self._auto_sent = True
+                    return await self.async_step_verify_sent()
+                # 发送失败：回到本表单
+        return self.async_show_form(
+            step_id="user",
+            data_schema=_user_schema({"mobile": self._mobile}),
+            errors=errors,
+        )
+
+    async def _async_verify(self, user_input: dict[str, Any] | None) -> FlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            code = str(user_input.get("verification_code") or "").strip()
+            if not code:
                 errors["base"] = "invalid_code"
             else:
-                new_data, login_errors = await self._async_login(flat, mobile, code)
+                new_data, login_errors = await self._async_login(
+                    self._flat, self._mobile, code
+                )
                 errors.update(login_errors)
                 if new_data is not None:
-                    scan_interval = flat.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+                    scan_interval = self._flat.get(
+                        CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
+                    )
                     options = {CONF_SCAN_INTERVAL: scan_interval}
                     existing = self._async_current_entries()
                     if existing:
@@ -157,13 +236,25 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         options=options,
                     )
 
+        step = "verify_sent" if self._auto_sent else "verify"
         return self.async_show_form(
-            step_id="user", data_schema=_user_schema(), errors=errors
+            step_id=step,
+            data_schema=_verify_schema(),
+            errors=errors,
+            description_placeholders={"mobile": self._mobile},
         )
 
-    # ------------------------------------------------------------------
-    # 重新认证（refresh_token 过期时由 HA 自动进入）
-    # ------------------------------------------------------------------
+    async def async_step_verify(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        return await self._async_verify(user_input)
+
+    async def async_step_verify_sent(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        return await self._async_verify(user_input)
+
+    # ------------------------------------------------------------------ 重新认证（refresh_token 过期时由 HA 自动进入）
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> FlowResult:
         return await self.async_step_reauth_confirm()
 
@@ -174,15 +265,60 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         entry = self._get_reauth_entry()
         entry_data = dict(entry.data or {})
         if user_input is not None:
-            mobile = str(user_input.get("mobile") or "").strip()
-            code = str(user_input.get("verification_code") or "").strip()
+            flat = _flatten(user_input)
+            mobile = str(flat.get("mobile") or "").strip()
+            client_id = str(flat.get(CONF_CLIENT_ID) or "").strip()
+            sign_secret = str(flat.get(CONF_SIGN_SECRET) or "").strip()
+            vrf_key = str(flat.get(CONF_VRF_KEY) or "").strip()
+            code = str(flat.get("verification_code") or "").strip()
             if not mobile:
                 errors["base"] = "need_mobile"
-            elif not code:
+            elif not client_id or not sign_secret:
+                errors["base"] = "missing_settings"
+            elif not code and not vrf_key:
+                errors["base"] = "need_code_or_vrf_key"
+            else:
+                did = (
+                    str(flat.get(CONF_DID) or "").strip()
+                    or str(entry_data.get(CONF_DID) or "").strip()
+                    or _generate_did()
+                )
+                flat[CONF_DID] = did
+                flat[CONF_VRF_KEY] = vrf_key
+                self._mobile = mobile
+                self._flat = flat
+                if code:
+                    self._auto_sent = False
+                    return await self.async_step_reauth_verify(
+                        {"verification_code": code}
+                    )
+                if await self._async_send_code(
+                    mobile, did, sign_secret, vrf_key, errors
+                ):
+                    self._auto_sent = True
+                    return await self.async_step_reauth_verify_sent()
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=_reauth_schema(entry_data),
+            errors=errors,
+            description_placeholders={"title": entry.title},
+        )
+
+    async def _async_reauth_verify(
+        self, user_input: dict[str, Any] | None
+    ) -> FlowResult:
+        errors: dict[str, str] = {}
+        entry = self._get_reauth_entry()
+        entry_data = dict(entry.data or {})
+        mobile = self._mobile or str(entry_data.get("mobile") or "")
+        if user_input is not None:
+            code = str(user_input.get("verification_code") or "").strip()
+            if not code:
                 errors["base"] = "invalid_code"
             else:
                 new_data, login_errors = await self._async_login(
-                    user_input,
+                    self._flat,
                     mobile,
                     code,
                     fallback_vin=str(entry_data.get("vin") or ""),
@@ -196,16 +332,53 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     await self.hass.config_entries.async_reload(entry.entry_id)
                     return self.async_abort(reason="reauth_successful")
 
+        step = "reauth_verify_sent" if self._auto_sent else "reauth_verify"
         return self.async_show_form(
-            step_id="reauth_confirm",
-            data_schema=_reauth_schema(entry_data),
+            step_id=step,
+            data_schema=_reauth_verify_schema(),
             errors=errors,
-            description_placeholders={"title": entry.title},
+            description_placeholders={"title": entry.title, "mobile": mobile},
         )
 
-    # ------------------------------------------------------------------
-    # 共用：验证码 → idToken → MBB 换票 → 校验 status
-    # ------------------------------------------------------------------
+    async def async_step_reauth_verify(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        return await self._async_reauth_verify(user_input)
+
+    async def async_step_reauth_verify_sent(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        return await self._async_reauth_verify(user_input)
+
+    # ------------------------------------------------------------------ 共用：发送验证码
+    async def _async_send_code(
+        self,
+        mobile: str,
+        did: str,
+        sign_secret: str,
+        vrf_key: str,
+        errors: dict[str, str],
+    ) -> bool:
+        session = async_get_clientsession(self.hass)
+        try:
+            await send_verification_code(
+                session, mobile, did=did, secret=sign_secret, vrf_key=vrf_key
+            )
+        except OneAppError as err:
+            _LOGGER.warning("fawvw: send sms code failed: %s", err)
+            errors["base"] = "send_code_failed"
+            return False
+        except ValueError as err:
+            _LOGGER.warning("fawvw: invalid vrf key: %s", err)
+            errors["base"] = "invalid_vrf_key"
+            return False
+        except (aiohttp.ClientError, TimeoutError) as err:
+            _LOGGER.warning("fawvw: send sms code connection failed: %s", err)
+            errors["base"] = "cannot_connect"
+            return False
+        return True
+
+    # ------------------------------------------------------------------ 共用：验证码 → idToken → MBB 换票 → 校验 status
     async def _async_login(
         self,
         flat: dict[str, Any],
@@ -219,12 +392,13 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         session = async_get_clientsession(self.hass)
         client_id = str(flat.get(CONF_CLIENT_ID) or "").strip()
         sign_secret = str(flat.get(CONF_SIGN_SECRET) or "").strip()
+        vrf_key = str(flat.get(CONF_VRF_KEY) or "").strip()
         did = str(flat.get(CONF_DID) or fallback_did or "").strip()
         if not client_id or not sign_secret:
             errors["base"] = "missing_settings"
             return None, errors
         if not did:
-            did = f"VW_APP_HA_{uuid.uuid4().hex[:16]}_Android12_4.29.0"
+            did = _generate_did()
         vin = str(flat.get("vin") or "").strip().upper() or fallback_vin.strip().upper()
 
         # 1) 验证码登录 → accessToken
@@ -305,6 +479,7 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             "mobile": mobile,
             CONF_CLIENT_ID: client_id,
             CONF_SIGN_SECRET: sign_secret,
+            CONF_VRF_KEY: vrf_key,
             CONF_DID: did,
             "mal_base": DEFAULT_MAL_BASE,
             "fal_base": DEFAULT_FAL_BASE,

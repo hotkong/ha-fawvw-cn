@@ -1,4 +1,4 @@
-# 架构与代码地图（fawvw_cn v0.1.3）
+# 架构与代码地图（fawvw_cn v0.2.0）
 
 > 这是当前版本的实现说明；接口与签名细节见项目私有文档（工作区 `docs/集成/一汽大众车况/`）。
 
@@ -6,14 +6,15 @@
 
 | 文件 | 职责 |
 |---|---|
-| `manifest.json` | 集成元数据：`domain=fawvw_cn`、`config_flow`、`iot_class=cloud_polling`、`version=0.1.3` |
+| `manifest.json` | 集成元数据：`domain=fawvw_cn`、`config_flow`、`iot_class=cloud_polling`、`version=0.2.0` |
 | `const.py` | 域名、端点、App 版本头、配置项默认值、12 个常规传感器规格（`SENSORS`）；不内置密钥或设备标识 |
 | `sign.py` | 纯 Python SM3 / HMAC-SM3 + PBKDF2，生成 `x-fawvw-sign`；签名密钥由配置项传入 |
-| `oneapp.py` | oneapp-api：验证码登录、用 accessToken 换 idToken；统一带签名与 App 头（Did/密钥由配置项传入） |
+| `oneapp.py` | oneapp-api：验证码登录、用 accessToken 换 idToken、`send_verification_code()` 发短信（securityCode 由 `vrf.py` 生成）；统一带签名与 App 头（Did/密钥由配置项传入） |
+| `vrf.py` | VRF `securityCode`：RSA-PKCS1v15-SHA256 签 `did|timestamp`，包成 protobuf `VRFCode{did,timestamp,sign,version=2}` 再 Base64；私钥是配置项 `vrf_key`，不内置 |
 | `api.py` | aiohttp 客户端：mbboauth 换票/刷新、车辆列表、status、position；响应解析、GCJ-02↔WGS-84、剩余量取反 |
 | `geocode.py` | 逆地理编码：高德 / OSM / auto / none，带缓存、OSM 限速 |
 | `coordinator.py` | 300s 轮询；access_token 提前 120s 刷新、401 强制刷新一次；refresh_token 轮换时写回 entry；refresh 失效抛 `ConfigEntryAuthFailed`；位置 204/失败保留最后已知位置，并用 `Store` 持久化 |
-| `config_flow.py` | 添加/重新认证单屏表单（手机号+验证码+Client ID+签名密钥，高级折叠：VIN/Did/轮询间隔）；选项流程 |
+| `config_flow.py` | 添加/重新认证单屏表单（手机号+验证码(可空)+Client ID+签名密钥，高级折叠：VIN/Did/**VRF 私钥**/轮询间隔）；验证码留空且有 VRF 私钥 → 集成发码后进入 `verify_sent` / `reauth_verify_sent`；选项流程 |
 | `__init__.py` | setup/unload、按平台转发、选项变更 reload |
 | `entity.py` | 共享 `device_info` + `FawvwEntity` 基类 |
 | `sensor.py` | 12 个常规传感器 + 数据更新 + 位置·地址 + 原始状态（默认禁用） |
@@ -26,7 +27,7 @@
 ## 数据流
 
 ```
-config_flow（手机号+验证码）
+config_flow（手机号+验证码；或填 VRF 私钥 → oneapp.send_verification_code → 填验证码）
   → oneapp.login_by_verification_code → accessToken
   → oneapp.get_id_token → idToken
   → api.exchange_id_token → MBB access_token(1h) + refresh_token(~5.5 月)

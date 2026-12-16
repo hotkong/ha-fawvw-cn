@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "一汽大众车况",
-        "description": "**先在 App 里点「获取验证码」，但不要在 App 里提交。**\n- 打开一汽大众 App → 登录页 → 输入手机号 → 点「获取验证码」\n- **不要提交**，把收到的 6 位验证码填到下面\n\n发验证码目前要在 App 里操作；登录和之后的自动续期由集成完成。下面的协议参数本仓库不内置，需要自行填写。如果已经有条目，重新填写会更新该条目，不必先删除。",
+        "description": "**取验证码的两种方式：**\n- 默认：在 App 里点「获取验证码」，把收到的验证码填到下面\n- 可选：在「高级」里填 VRF 私钥、**验证码留空** → 提交后集成自己发短信，下一步再填验证码\n\n下面的协议参数本仓库不内置，需要自行填写。如果已经有条目，重新填写会更新该条目，不必先删除。",
         "sections": {
           "account": {
             "name": "账号",
@@ -15,7 +15,7 @@
             },
             "data_description": {
               "mobile": "App 登录用的手机号",
-              "verification_code": "发到手机上的 6 位验证码；在 App 里点获取，但不要提交",
+              "verification_code": "App 发到手机的 6 位验证码；若在「高级」里填了 VRF 私钥，这里可以留空",
               "client_id": "mbboauth 的 X-Client-Id（App 全局固定值；本仓库不内置）",
               "sign_secret": "oneapp-api 请求签名用的密钥（本仓库不内置）"
             }
@@ -25,11 +25,13 @@
             "data": {
               "vin": "VIN（留空自动取账号下第一辆车）",
               "did": "App Did（可选）",
+              "vrf_key": "VRF 私钥（可选）",
               "scan_interval": "轮询间隔（秒）"
             },
             "data_description": {
               "vin": "留空会自动取账号下的第一辆车",
-              "did": "形如 VW_APP_<型号>_<设备串>_Android12_4.29.0；留空自动生成，登录失败时填发码那台 App 的 Did",
+              "did": "形如 VW_APP_<型号>_<设备串>_Android12_4.29.0；留空自动生成",
+              "vrf_key": "App 的 VRF RSA 私钥（PKCS#8 base64）。留空=在 App 里取码；填了且验证码留空=由集成自己发短信验证码",
               "scan_interval": "默认 300 秒，最小 60 秒"
             }
           }
@@ -37,20 +39,62 @@
       },
       "reauth_confirm": {
         "title": "重新认证 · 一汽大众",
-        "description": "登录凭据已过期，需要重新登录。\n\n先在手机 App 里进入「短信验证码登录」点「获取验证码」（不要在 App 里提交），然后把手机号和收到的验证码填到这里。协议参数本仓库不内置，缺失或变更时请一并填写。\n\n当前条目：{title}",
+        "description": "登录凭据已过期，需要重新登录。\n\n在 App 里点「获取验证码」并把验证码填到下面；或者在下面填 VRF 私钥、验证码留空，让集成自己发送验证码。协议参数本仓库不内置，缺失或变更时请一并填写。\n\n当前条目：{title}",
         "data": {
           "mobile": "手机号",
-          "verification_code": "短信验证码",
+          "verification_code": "短信验证码（可留空→自动发）",
           "client_id": "Client ID（协议参数）",
           "sign_secret": "App 签名密钥",
+          "vrf_key": "VRF 私钥（可选）",
           "did": "App Did（可选）"
         },
         "data_description": {
           "mobile": "App 登录用的手机号",
-          "verification_code": "发到手机上的验证码；在 App 里点获取，但不要提交",
+          "verification_code": "App 发到手机的验证码；若填了 VRF 私钥可留空",
           "client_id": "mbboauth 的 X-Client-Id（App 全局固定值；本仓库不内置）",
           "sign_secret": "oneapp-api 请求签名用的密钥（本仓库不内置）",
-          "did": "留空沿用条目里已有的 Did；登录失败时再填 App 的 Did"
+          "vrf_key": "留空沿用条目里已有的；填了且验证码留空=由集成自己发短信",
+          "did": "留空沿用条目里已有的 Did"
+        }
+      },
+      "verify": {
+        "title": "填写短信验证码",
+        "description": "填入在 App 里收到的短信验证码。",
+        "data": {
+          "verification_code": "短信验证码"
+        },
+        "data_description": {
+          "verification_code": "发到手机上的验证码"
+        }
+      },
+      "reauth_verify": {
+        "title": "填写短信验证码",
+        "description": "填入在 App 里收到的短信验证码。",
+        "data": {
+          "verification_code": "短信验证码"
+        },
+        "data_description": {
+          "verification_code": "发到手机上的验证码"
+        }
+      },
+      "verify_sent": {
+        "title": "填写短信验证码",
+        "description": "验证码已由集成发送到 {mobile}，请填入收到的验证码。",
+        "data": {
+          "verification_code": "短信验证码"
+        },
+        "data_description": {
+          "verification_code": "发到手机上的验证码"
+        }
+      },
+      "reauth_verify_sent": {
+        "title": "填写短信验证码",
+        "description": "验证码已由集成发送到 {mobile}。",
+        "data": {
+          "verification_code": "短信验证码"
+        },
+        "data_description": {
+          "verification_code": "发到手机上的验证码"
         }
       }
     },
@@ -60,7 +104,10 @@
       "invalid_auth": "换票失败：token 无效或已过期",
       "cannot_connect": "连接失败或车况接口返回错误",
       "no_vehicle": "该账号下没有车辆",
-      "missing_settings": "请填写 Client ID 与签名密钥"
+      "missing_settings": "请填写 Client ID 与签名密钥",
+      "send_code_failed": "发送验证码失败（手机号是否正确？或发送太频繁，稍后再试）",
+      "invalid_vrf_key": "VRF 私钥无效（应为 PKCS#8 base64）",
+      "need_code_or_vrf_key": "请填写短信验证码；或在「高级」里填 VRF 私钥，让集成自动发送验证码"
     },
     "abort": {
       "already_configured": "该车辆已配置",

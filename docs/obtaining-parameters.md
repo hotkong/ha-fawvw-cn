@@ -65,7 +65,7 @@ VW_APP_<机型>_<设备串>_Android12_4.29.0
 1. 从自己的设备或自己下载的 APK 取出 `libnative-lib.so`；
 2. 用 Ghidra、radare2、objdump 等工具找 `getSignAuthSecretKey` 入口，继续看它转发到的公共函数；
 3. 公共函数会先校验包名 / 签名证书，通过后在 `.rodata` 中取出一段密文，用一段 16 字节循环 XOR 的 key 解密；
-4. 对 4.29.0，`getSignAuthSecretKey` 解密出的短 ASCII 串就是 `App signing secret`；`getSafeKey` / `getSafeVrfKey` 解密出的是 Base64 的 RSA 私钥（PKCS#8），供 VRF / 发码使用，**不是**这里的 signing secret。
+4. 对 4.29.0，`getSignAuthSecretKey` 解密出的短 ASCII 串就是 `App signing secret`；`getSafeKey` / `getSafeVrfKey` 解密出的是 Base64 的 RSA 私钥（PKCS#8），供 VRF / 发码使用，**不是**这里的 signing secret——这段 Base64 字符串就是集成表单里的 **VRF private key**（可选参数：留空则照旧在 App 里点「获取验证码」；填了且验证码留空则集成自己发码）。
 
 具体密文位置、XOR key 的字节和函数偏移请自行在目标版本里定位；本项目不公开这些值，也不保证不同版本偏移一致。
 
@@ -94,8 +94,8 @@ sign    = Base64_NO_WRAP(HMAC-SM3(key, msg))
 按顺序检查：
 
 1. **Client ID / signing secret 是否填反或复制错**；表单会直接提示 `missing_settings`。
-2. **Did 是否与发码的 App 一致**：先清空 Did 重试一次；不行再填发码那台 App 的 Did。
-3. **验证码是否已过期**：验证码要在官方 App 里点「获取验证码」，**不要提交**，再填到 HA；过快过期就重取。
+2. **Did 是否可用**：留空会自动生成 `VW_APP_HA_<16hex>_Android12_4.29.0`（已验证可发码、可登录）；如果失败，再填自己 App 的 Did 重试。
+3. **验证码是否已过期**：默认在官方 App 里点「获取验证码」后把码填进表单；若填了 VRF 私钥且验证码留空，集成会在提交时自己发送。两种情况验证码放久了都会过期，重新发一次即可。
 4. **scope / 接口版本**：本项目固定使用 `t2_fawvw:fal`，`/api` 走 mal-*，`/fs-car` 走 fal-*；App 大版本升级后可能需要重新适配。
 5. **App 是否在别处登录**：同账号在手机 App 重新登录可能把 HA 的 refresh_token 顶掉，回到 HA 重新认证即可。
 
