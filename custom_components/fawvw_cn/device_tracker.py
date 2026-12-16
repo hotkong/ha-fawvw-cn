@@ -68,6 +68,9 @@ class FawvwTracker(CoordinatorEntity[FawvwCoordinator], TrackerEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         pos = self._pos
         attrs: dict[str, Any] = {"position_ts": pos.get("ts")}
+        attrs["position_stale"] = bool(
+            (self.coordinator.data or {}).get("position_stale")
+        )
         if pos.get("gcj02_latitude") is not None:
             attrs["gcj02"] = f"{pos.get('gcj02_latitude')}, {pos.get('gcj02_longitude')}"
         if self.coordinator.address:

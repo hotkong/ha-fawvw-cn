@@ -138,6 +138,9 @@ class FawvwLocationSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
             "latitude": pos.get("latitude"),
             "longitude": pos.get("longitude"),
             "position_ts": pos.get("ts"),
+            "position_stale": bool(
+                (self.coordinator.data or {}).get("position_stale")
+            ),
         }
 
 

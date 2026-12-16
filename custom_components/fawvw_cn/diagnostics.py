@@ -56,5 +56,6 @@ async def async_get_config_entry_diagnostics(
             "status_field_count": len(status.get("raw") or {}),
             "has_position": bool(position),
             "position_ts": position.get("ts"),
+            "position_stale": bool(data.get("position_stale")),
         },
     }

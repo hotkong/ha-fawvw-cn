@@ -1,7 +1,7 @@
 # 一汽大众车况（fawvw_cn）
 
 > Home Assistant 自定义集成：把一汽大众（FAW-Volkswagen）车辆的云端车况接入 HA。
-> **状态：v0.1.1（2026-12-15）**，已在 Home Assistant 上以「手机号 + 短信验证码」方式登录并稳定轮询。
+> **状态：v0.1.2（2026-12-16）**，已在 Home Assistant 上以「手机号 + 短信验证码」方式登录并稳定轮询。
 > **仓库**：[hotkong/ha-fawvw-cn](https://github.com/hotkong/ha-fawvw-cn) ｜ **安装**：HACS 自定义仓库
 > 只读集成：读取车况与定位，不含远程控制。
 
@@ -18,6 +18,8 @@
 > 共 **17 个已注册实体**，其中 `原始状态` 默认禁用，因此首次添加后启用 16 个。
 
 > `数据更新` 表示**云端收到主车况快照的时间**（取非 `warning.*` 字段的 `tsTssReceivedUtc` 最大值；缺接收时间时退回 `tsCarSentUtc`），**不是 HA 轮询时间**；停车时它保持不变，车辆上报新数据后才前进。
+>
+> 位置接口偶尔返回 `204`（本轮没有位置内容）时，集成会保留最后一次有效坐标，并在 `device_tracker` / `位置·地址` 的 `position_stale` 属性标 `true`；不会直接把 tracker 变成 `unknown`。
 
 ## 安装
 

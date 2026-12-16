@@ -1,4 +1,4 @@
-# 架构与代码地图（fawvw_cn v0.1.1）
+# 架构与代码地图（fawvw_cn v0.1.2）
 
 > 这是当前版本的实现说明；接口与签名细节见项目私有文档（工作区 `docs/集成/一汽大众车况/`）。
 
@@ -6,7 +6,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `manifest.json` | 集成元数据：`domain=fawvw_cn`、`config_flow`、`iot_class=cloud_polling`、`version=0.1.1` |
+| `manifest.json` | 集成元数据：`domain=fawvw_cn`、`config_flow`、`iot_class=cloud_polling`、`version=0.1.2` |
 | `const.py` | 域名、端点、App 版本头、配置项默认值、12 个常规传感器规格（`SENSORS`）；不内置密钥或设备标识 |
 | `sign.py` | 纯 Python SM3 / HMAC-SM3 + PBKDF2，生成 `x-fawvw-sign`；签名密钥由配置项传入 |
 | `oneapp.py` | oneapp-api：验证码登录、用 accessToken 换 idToken；统一带签名与 App 头（Did/密钥由配置项传入） |
@@ -47,7 +47,7 @@ coordinator（每 300s）
 - **数据更新**：云端 TSS 收到主车况快照的时间（取非 `warning.*` 字段的 `tsTssReceivedUtc` 最大值；缺接收时间时退回 `tsCarSentUtc`），不是 HA 轮询时间（diagnostic）。
 - **位置·地址**：逆地理编码结果，解析失败时退回 `lat, lon`。
 - **原始状态**：`textId -> value` 全量属性，diagnostic + 默认禁用。
-- **device_tracker**：WGS-84 坐标；属性含 `gcj02`、`address`、`position_ts`。
+- **device_tracker**：WGS-84 坐标；属性含 `gcj02`、`address`、`position_ts`、`position_stale`。位置接口返回 `204`/失败时保留最后已知坐标（`position_stale=true`），不要让实体变 `unknown`。
 - **刷新车况**：手动触发 coordinator 刷新。
 
 ## 约定

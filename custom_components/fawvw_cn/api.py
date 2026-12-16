@@ -165,6 +165,9 @@ async def get_position(
 ) -> dict[str, Any]:
     url = f"{mal_base}/bs/cf/v1/vehicles/{vin}/position"
     status, text = await _request(session, "GET", url, headers=_bearer(access_token))
+    # 204 = 本轮没有位置内容（车辆休眠/未定位等），不是鉴权或网络错误。
+    if status == 204:
+        return {}
     if status != 200:
         raise FawvwApiError(f"position HTTP {status}: {text[:300]}", status)
     return json.loads(text)

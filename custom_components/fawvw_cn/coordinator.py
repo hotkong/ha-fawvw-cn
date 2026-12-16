@@ -159,13 +159,22 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             status = parse_status(status_payload)
 
-            position: dict[str, Any] | None = None
+            previous_position = (self.data or {}).get("position")
+            position: dict[str, Any] | None = previous_position
+            position_stale = False
             try:
                 pos_payload = await get_position(
                     self._session, self.access_token, self.vin, self.mal_base
                 )
-                position = parse_position(pos_payload)
+                new_position = parse_position(pos_payload)
+                if new_position:
+                    position = new_position
+                elif previous_position:
+                    position_stale = True
+                    _LOGGER.debug("fawvw: no position content; keeping last known position")
             except (FawvwApiError, aiohttp.ClientError, TimeoutError) as err:
+                if previous_position:
+                    position_stale = True
                 _LOGGER.debug("fawvw: position failed: %s", err)
         except (aiohttp.ClientError, TimeoutError) as err:
             raise UpdateFailed(f"connection error: {err}") from err
@@ -174,4 +183,8 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self.last_ok_ts = time.time()
         await self._async_resolve_address(position)
-        return {"status": status, "position": position}
+        return {
+            "status": status,
+            "position": position,
+            "position_stale": position_stale,
+        }
