@@ -64,6 +64,11 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._session = async_get_clientsession(hass)
         self.config_entry = config_entry
+        # 用于区分“refresh_token 写回”与“用户修改选项”触发的 entry 更新；
+        # 前者不应让集成整体 reload（见 __init__._async_update_options）。
+        self.entry_options = (
+            dict(config_entry.options) if config_entry is not None else {}
+        )
         self.refresh_token = refresh_token
         self.client_id = client_id
         self.vin = vin

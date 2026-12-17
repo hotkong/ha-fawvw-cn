@@ -61,6 +61,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def _async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """仅当选项变化时 reload 条目。
+
+    coordinator 在 refresh_token 轮换时会 async_update_entry(data=...)，这同样会
+    触发 update listener；若无条件 reload，所有实体会短暂 unavailable。
+    """
+    coordinator: FawvwCoordinator | None = hass.data.get(DOMAIN, {}).get(
+        entry.entry_id
+    )
+    if coordinator is not None and coordinator.entry_options == dict(entry.options):
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
