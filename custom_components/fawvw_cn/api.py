@@ -697,9 +697,8 @@ def parse_health_report(payload: dict[str, Any]) -> dict[str, Any]:
 
     warning_count = len(active_warnings)
     if warning_count:
-        # App 的扣分公式未在可读 dex 中恢复；这里先给出保守估算，
-        # 同时用 score_estimated 明确标记。无告警时与 App 一样是 100。
-        score = max(0, 100 - 10 * warning_count)
+        # App 的扣分公式未恢复；用户要求不做评分适配，告警时评分留空。
+        score = None
         summary = f"发现 {warning_count} 项告警，请查看检测详情"
     else:
         score = 100
@@ -711,7 +710,6 @@ def parse_health_report(payload: dict[str, Any]) -> dict[str, Any]:
         "raw_warning_count": len(raw_warnings),
         "warning_count": warning_count,
         "score": score,
-        "score_estimated": warning_count > 0,
         "summary": summary,
         "systems": systems,
         "mileage": num("0X0101010002"),

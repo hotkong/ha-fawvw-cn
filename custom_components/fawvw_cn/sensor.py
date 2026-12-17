@@ -269,17 +269,18 @@ class FawvwHealthScoreSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
         health = (self.coordinator.data or {}).get("health") or {}
         score = health.get("score")
         warning_count = health.get("warning_count")
+        if warning_count is None:
+            return "mdi:shield-outline"
+        if warning_count > 0:
+            return "mdi:shield-alert"
         if score is None:
             return "mdi:shield-outline"
-        if (warning_count or 0) > 0 or score < 100:
-            return "mdi:shield-alert"
         return "mdi:shield-check"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         health = (self.coordinator.data or {}).get("health") or {}
         return {
-            "score_estimated": health.get("score_estimated", False),
             "warning_count": health.get("warning_count"),
         }
 
