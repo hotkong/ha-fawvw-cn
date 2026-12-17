@@ -176,7 +176,7 @@ CLOSURE_SENSORS: dict[str, dict] = {
     "hood": {
         "name": "车身·前舱",
         "device_class": "opening",
-        "icon": "mdi:car-defrost-front",
+        "icon": "mdi:engine",
     },
     "trunk": {
         "name": "车身·后备箱",
