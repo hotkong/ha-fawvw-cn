@@ -43,6 +43,7 @@ from .const import (
     CONF_SCAN_INTERVAL,
     CONF_SIGN_SECRET,
     CONF_VRF_KEY,
+    DEFAULT_CLIENT_ID,
     DEFAULT_FAL_BASE,
     DEFAULT_GEOCODE_PROVIDER,
     DEFAULT_MAL_BASE,
@@ -57,6 +58,13 @@ from .oneapp import (
     login_by_verification_code,
     send_verification_code,
 )
+
+try:
+    # 仅本机存在、不入库：兼容 0.2.0 之前的旧条目（当时签名密钥/Did 是内置的）。
+    from ._legacy_defaults import LEGACY_DID, LEGACY_SIGN_SECRET
+except ImportError:
+    LEGACY_DID = ""
+    LEGACY_SIGN_SECRET = ""
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,7 +88,11 @@ def _generate_did() -> str:
 
 
 def _user_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
-    """单屏表单：account 必填；advanced 折叠（VRF 私钥在这里，可留空）。"""
+    """单屏表单：account 只放登录信息；签名参数等放 Advanced。
+
+    Client ID 是 App 4.29.0 的全局固定值，使用 const.DEFAULT_CLIENT_ID，
+    不再出现在表单里。签名密钥只在添加时填一次，reauth 不再要求。
+    """
     values = defaults or {}
     return vol.Schema(
         {
@@ -94,14 +106,13 @@ def _user_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                             "verification_code",
                             default=str(values.get("verification_code") or ""),
                         ): str,
-                        vol.Required(CONF_CLIENT_ID): str,
-                        vol.Required(CONF_SIGN_SECRET): str,
                     }
                 )
             ),
             vol.Optional(_SECTION_ADVANCED): section(
                 vol.Schema(
                     {
+                        vol.Required(CONF_SIGN_SECRET): str,
                         vol.Optional(
                             "vin", default=str(values.get("vin") or "")
                         ): str,
@@ -129,22 +140,45 @@ def _verify_schema() -> vol.Schema:
     return vol.Schema({vol.Required("verification_code"): str})
 
 
-def _reauth_schema(entry_data: dict[str, Any]) -> vol.Schema:
-    """重新认证表单：手机号 + 验证码（可留空→用 VRF 私钥自动发）+ 协议参数。"""
+def _reauth_schema(
+    entry_data: dict[str, Any],
+    overrides: dict[str, Any] | None = None,
+) -> vol.Schema:
+    """重新认证只填手机号 + 验证码。
+
+    签名密钥、Client ID、Did、VRF、VIN、轮询间隔都沿用条目里保存的值；
+    添加时已经配置过的协议参数不再要求用户重填。
+    """
+    values = {**entry_data, **(overrides or {})}
+    has_vrf = bool(str(entry_data.get(CONF_VRF_KEY) or "").strip())
+    fields: dict[Any, Any] = {
+        vol.Required("mobile", default=str(values.get("mobile") or "")): str,
+    }
+    if has_vrf:
+        # 已有 VRF 私钥：验证码可以留空，提交后由集成自动发送。
+        fields[
+            vol.Optional(
+                "verification_code",
+                default=str(values.get("verification_code") or ""),
+            )
+        ] = str
+    else:
+        # 没有 VRF：验证码必填，避免用户留空提交后才收到错误。
+        fields[vol.Required("verification_code")] = str
+    # 只有旧条目既没有保存签名密钥、本机也没有旧版默认值时，才显示这一项；
+    # 正常情况下重新认证不应再看到任何签名参数。
+    if not str(entry_data.get(CONF_SIGN_SECRET) or LEGACY_SIGN_SECRET).strip():
+        fields[
+            vol.Required(
+                CONF_SIGN_SECRET,
+                default=str(values.get(CONF_SIGN_SECRET) or ""),
+            )
+        ] = str
     return vol.Schema(
         {
-            vol.Required("mobile", default=str(entry_data.get("mobile") or "")): str,
-            vol.Optional("verification_code"): str,
-            vol.Required(
-                CONF_CLIENT_ID, default=str(entry_data.get(CONF_CLIENT_ID) or "")
-            ): str,
-            vol.Required(CONF_SIGN_SECRET): str,
-            vol.Optional(
-                CONF_VRF_KEY, default=str(entry_data.get(CONF_VRF_KEY) or "")
-            ): str,
-            vol.Optional(
-                CONF_DID, default=str(entry_data.get(CONF_DID) or "")
-            ): str,
+            vol.Required(_SECTION_ACCOUNT): section(
+                vol.Schema(fields)
+            ),
         }
     )
 
@@ -168,13 +202,13 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             flat = _flatten(user_input)
             mobile = str(flat.get("mobile") or "").strip()
-            client_id = str(flat.get(CONF_CLIENT_ID) or "").strip()
+            client_id = DEFAULT_CLIENT_ID
             sign_secret = str(flat.get(CONF_SIGN_SECRET) or "").strip()
             vrf_key = str(flat.get(CONF_VRF_KEY) or "").strip()
             code = str(flat.get("verification_code") or "").strip()
             if not mobile:
                 errors["base"] = "need_mobile"
-            elif not client_id or not sign_secret:
+            elif not sign_secret:
                 errors["base"] = "missing_settings"
             elif not code and not vrf_key:
                 # 既没有 App 里取到的验证码，也没有 VRF 私钥
@@ -183,6 +217,7 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 did = str(flat.get(CONF_DID) or "").strip() or _generate_did()
                 flat[CONF_DID] = did
                 flat[CONF_VRF_KEY] = vrf_key
+                flat[CONF_CLIENT_ID] = client_id
                 self._mobile = mobile
                 self._flat = flat
                 if code:
@@ -264,27 +299,45 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         entry = self._get_reauth_entry()
         entry_data = dict(entry.data or {})
+        flat: dict[str, Any] = {}
         if user_input is not None:
             flat = _flatten(user_input)
             mobile = str(flat.get("mobile") or "").strip()
-            client_id = str(flat.get(CONF_CLIENT_ID) or "").strip()
-            sign_secret = str(flat.get(CONF_SIGN_SECRET) or "").strip()
-            vrf_key = str(flat.get(CONF_VRF_KEY) or "").strip()
             code = str(flat.get("verification_code") or "").strip()
+            # 协议参数全部沿用条目；旧版条目可能缺少签名密钥，用本机旧版默认值迁移。
+            client_id = (
+                str(entry_data.get(CONF_CLIENT_ID) or DEFAULT_CLIENT_ID).strip()
+            )
+            sign_secret = (
+                str(
+                    entry_data.get(CONF_SIGN_SECRET)
+                    or LEGACY_SIGN_SECRET
+                    or flat.get(CONF_SIGN_SECRET)
+                    or ""
+                ).strip()
+            )
+            vrf_key = str(entry_data.get(CONF_VRF_KEY) or "").strip()
             if not mobile:
                 errors["base"] = "need_mobile"
-            elif not client_id or not sign_secret:
+            elif not sign_secret:
                 errors["base"] = "missing_settings"
             elif not code and not vrf_key:
-                errors["base"] = "need_code_or_vrf_key"
+                errors["base"] = "need_code"
             else:
                 did = (
-                    str(flat.get(CONF_DID) or "").strip()
-                    or str(entry_data.get(CONF_DID) or "").strip()
+                    str(entry_data.get(CONF_DID) or "").strip()
+                    or LEGACY_DID.strip()
                     or _generate_did()
                 )
-                flat[CONF_DID] = did
-                flat[CONF_VRF_KEY] = vrf_key
+                flat = {
+                    **entry_data,
+                    "mobile": mobile,
+                    "verification_code": code,
+                    CONF_CLIENT_ID: client_id,
+                    CONF_SIGN_SECRET: sign_secret,
+                    CONF_VRF_KEY: vrf_key,
+                    CONF_DID: did,
+                }
                 self._mobile = mobile
                 self._flat = flat
                 if code:
@@ -300,7 +353,9 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=_reauth_schema(entry_data),
+            data_schema=_reauth_schema(
+                entry_data, flat if user_input else None
+            ),
             errors=errors,
             description_placeholders={"title": entry.title},
         )
@@ -327,7 +382,8 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors.update(login_errors)
                 if new_data is not None:
                     self.hass.config_entries.async_update_entry(
-                        entry, data={**entry_data, **new_data}
+                        entry,
+                        data={**entry_data, **new_data},
                     )
                     await self.hass.config_entries.async_reload(entry.entry_id)
                     return self.async_abort(reason="reauth_successful")
@@ -390,7 +446,7 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> tuple[dict[str, Any] | None, dict[str, str]]:
         errors: dict[str, str] = {}
         session = async_get_clientsession(self.hass)
-        client_id = str(flat.get(CONF_CLIENT_ID) or "").strip()
+        client_id = str(flat.get(CONF_CLIENT_ID) or DEFAULT_CLIENT_ID).strip()
         sign_secret = str(flat.get(CONF_SIGN_SECRET) or "").strip()
         vrf_key = str(flat.get(CONF_VRF_KEY) or "").strip()
         did = str(flat.get(CONF_DID) or fallback_did or "").strip()

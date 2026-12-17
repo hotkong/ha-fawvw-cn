@@ -18,11 +18,21 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, MANUFACTURER, SENSORS
+from .const import DOMAIN, HEALTH_SYSTEMS, MANUFACTURER, SENSORS
 from .coordinator import FawvwCoordinator
 from .entity import device_info_for
 
 _LOGGER = logging.getLogger(__name__)
+
+# 健康系统异常时的图标（正常时用 const.HEALTH_SYSTEMS 里的车系图标）
+_HEALTH_ALERT_ICONS = {
+    "engine": "mdi:alert-circle",
+    "brake": "mdi:car-brake-alert",
+    "tire": "mdi:car-tire-alert",
+    "lighting": "mdi:car-light-alert",
+    "assistance": "mdi:alert-circle",
+    "comfort": "mdi:alert-circle",
+}
 
 
 def _device_info(coordinator: FawvwCoordinator) -> dict[str, Any]:
@@ -39,6 +49,15 @@ async def async_setup_entry(
     entities.append(FawvwUpdatedSensor(coordinator))
     entities.append(FawvwLocationSensor(coordinator))
     entities.append(FawvwRawStatusSensor(coordinator))
+    entities.extend(
+        FawvwHealthSystemSensor(coordinator, key, spec)
+        for key, spec in HEALTH_SYSTEMS.items()
+    )
+    entities.append(FawvwHealthScoreSensor(coordinator))
+    entities.append(FawvwHealthSummarySensor(coordinator))
+    entities.append(FawvwHealthWarningsSensor(coordinator))
+    entities.append(FawvwHealthUpdatedSensor(coordinator))
+    entities.append(FawvwClosureSummarySensor(coordinator))
     async_add_entities(entities)
 
 
@@ -182,3 +201,208 @@ class FawvwRawStatusSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
                 key = f"{key}_{fid[-4:]}"
             attrs[key] = item.get("value")
         return attrs
+
+
+class FawvwHealthSystemSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
+    """健康报告里的 6 个系统检测项：正常 / 异常。"""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self, coordinator: FawvwCoordinator, key: str, spec: dict[str, Any]
+    ) -> None:
+        super().__init__(coordinator)
+        self._health_key = key
+        self._attr_name = spec["name"]
+        self._normal_icon = spec.get("icon")
+        self._attr_unique_id = f"{coordinator.vin}_health_{key}"
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        return _device_info(self.coordinator)
+
+    @property
+    def native_value(self) -> str | None:
+        health = (self.coordinator.data or {}).get("health") or {}
+        return (health.get("systems") or {}).get(self._health_key)
+
+    @property
+    def icon(self) -> str | None:
+        health = (self.coordinator.data or {}).get("health") or {}
+        value = (health.get("systems") or {}).get(self._health_key)
+        if value == "异常":
+            return _HEALTH_ALERT_ICONS.get(self._health_key, "mdi:alert-circle")
+        if value == "正常":
+            return self._normal_icon
+        return "mdi:help-circle-outline"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "warning_count": (
+                ((self.coordinator.data or {}).get("health") or {}).get("warning_count")
+            )
+        }
+
+
+class FawvwHealthScoreSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
+    _attr_has_entity_name = True
+    _attr_name = "健康·评分"
+    _attr_native_unit_of_measurement = "分"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, coordinator: FawvwCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.vin}_health_score"
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        return _device_info(self.coordinator)
+
+    @property
+    def native_value(self) -> Any:
+        health = (self.coordinator.data or {}).get("health") or {}
+        return health.get("score")
+
+    @property
+    def icon(self) -> str | None:
+        health = (self.coordinator.data or {}).get("health") or {}
+        score = health.get("score")
+        warning_count = health.get("warning_count")
+        if score is None:
+            return "mdi:shield-outline"
+        if (warning_count or 0) > 0 or score < 100:
+            return "mdi:shield-alert"
+        return "mdi:shield-check"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        health = (self.coordinator.data or {}).get("health") or {}
+        return {
+            "score_estimated": health.get("score_estimated", False),
+            "warning_count": health.get("warning_count"),
+        }
+
+
+class FawvwHealthSummarySensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
+    _attr_has_entity_name = True
+    _attr_name = "健康·状态"
+
+    def __init__(self, coordinator: FawvwCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.vin}_health_summary"
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        return _device_info(self.coordinator)
+
+    @property
+    def native_value(self) -> str | None:
+        health = (self.coordinator.data or {}).get("health") or {}
+        return health.get("summary")
+
+    @property
+    def icon(self) -> str | None:
+        health = (self.coordinator.data or {}).get("health") or {}
+        warning_count = health.get("warning_count")
+        if warning_count is None:
+            return "mdi:help-circle-outline"
+        return "mdi:alert-circle-outline" if warning_count else "mdi:check-circle-outline"
+
+
+class FawvwHealthWarningsSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
+    _attr_has_entity_name = True
+    _attr_name = "健康·告警数"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: FawvwCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.vin}_health_warnings"
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        return _device_info(self.coordinator)
+
+    @property
+    def native_value(self) -> Any:
+        health = (self.coordinator.data or {}).get("health") or {}
+        return health.get("warning_count")
+
+    @property
+    def icon(self) -> str | None:
+        health = (self.coordinator.data or {}).get("health") or {}
+        warning_count = health.get("warning_count")
+        if warning_count is None:
+            return "mdi:help-circle-outline"
+        return "mdi:alert-circle" if warning_count else "mdi:check-circle-outline"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        health = (self.coordinator.data or {}).get("health") or {}
+        return {
+            "warnings": health.get("warnings") or [],
+            "raw_warning_count": health.get("raw_warning_count"),
+        }
+
+
+class FawvwHealthUpdatedSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
+    _attr_has_entity_name = True
+    _attr_name = "健康·更新时间"
+    _attr_icon = "mdi:clock-check-outline"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: FawvwCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.vin}_health_updated"
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        return _device_info(self.coordinator)
+
+    @property
+    def native_value(self) -> datetime | None:
+        health = (self.coordinator.data or {}).get("health") or {}
+        value = health.get("report_time")
+        if not value:
+            return None
+        return dt_util.parse_datetime(str(value))
+
+
+class FawvwClosureSummarySensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
+    """App 弹层标题：正常关闭 / 未关闭 / 未知。"""
+
+    _attr_has_entity_name = True
+    _attr_name = "车身·状态"
+
+    def __init__(self, coordinator: FawvwCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.vin}_closure_summary"
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        return _device_info(self.coordinator)
+
+    @property
+    def native_value(self) -> str | None:
+        status = (self.coordinator.data or {}).get("status") or {}
+        return (status.get("closure") or {}).get("summary")
+
+    @property
+    def icon(self) -> str | None:
+        status = (self.coordinator.data or {}).get("status") or {}
+        summary = (status.get("closure") or {}).get("summary")
+        if summary == "正常关闭":
+            return "mdi:check-circle-outline"
+        if summary == "未关闭":
+            return "mdi:alert-circle-outline"
+        return "mdi:help-circle-outline"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        status = (self.coordinator.data or {}).get("status") or {}
+        closure = status.get("closure") or {}
+        return {
+            "all_closed": closure.get("all_closed"),
+            "status_update": status.get("last_update"),
+        }

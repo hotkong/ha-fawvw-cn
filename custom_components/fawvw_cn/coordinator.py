@@ -17,10 +17,13 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import (
     FawvwApiError,
+    get_health_report,
+    get_operation_user_id,
     get_position,
     get_status,
     jwt_exp,
     now_expiry,
+    parse_health_report,
     parse_position,
     parse_status,
     refresh_access,
@@ -90,6 +93,7 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._stored_position: dict[str, Any] | None = None
         self._stored_address: str | None = None
+        self.user_id: str | None = None
 
     async def async_restore_last_location(self) -> None:
         """恢复上次有效位置（重启后仍能显示最后已知位置）。"""
@@ -207,6 +211,22 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if previous_position:
                     position_stale = True
                 _LOGGER.debug("fawvw: position failed: %s", err)
+
+            # 健康报告失败不影响主车况；无权益/接口变化时保持上一次数据。
+            health: dict[str, Any] = (self.data or {}).get("health") or {}
+            try:
+                health = await self._async_fetch_health()
+            except FawvwApiError as err:
+                if err.status == 401:
+                    await self._async_ensure_token(force=True)
+                    try:
+                        health = await self._async_fetch_health()
+                    except (FawvwApiError, aiohttp.ClientError, TimeoutError) as retry_err:
+                        _LOGGER.debug("fawvw: health report failed: %s", retry_err)
+                else:
+                    _LOGGER.debug("fawvw: health report failed: %s", err)
+            except (aiohttp.ClientError, TimeoutError) as err:
+                _LOGGER.debug("fawvw: health report failed: %s", err)
         except (aiohttp.ClientError, TimeoutError) as err:
             raise UpdateFailed(f"connection error: {err}") from err
         except FawvwApiError as err:
@@ -229,4 +249,19 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "status": status,
             "position": position,
             "position_stale": position_stale,
+            "health": health,
         }
+
+    async def _async_fetch_health(self) -> dict[str, Any]:
+        """拉 VHR 报告；userId 从 operationlist 取一次后缓存。"""
+        if not self.user_id:
+            self.user_id = await get_operation_user_id(
+                self._session, self.access_token, self.vin, self.mal_base
+            )
+            if not self.user_id:
+                return {}
+            _LOGGER.debug("fawvw: VHR userId resolved")
+        payload = await get_health_report(
+            self._session, self.access_token, self.vin, self.user_id, self.mal_base
+        )
+        return parse_health_report(payload)

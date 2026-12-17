@@ -15,7 +15,9 @@ import json
 import logging
 import math
 import time
+from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 
@@ -173,6 +175,44 @@ async def get_position(
     return json.loads(text)
 
 
+async def get_operation_user_id(
+    session: aiohttp.ClientSession,
+    access_token: str,
+    vin: str,
+    mal_base: str = DEFAULT_MAL_BASE,
+) -> str:
+    """从 rolesrights operationlist 里取账号 userId（VHR 报告接口需要）。"""
+    url = f"{mal_base}/rolesrights/operationlist/v3/vehicles/{vin}"
+    status, text = await _request(session, "GET", url, headers=_bearer(access_token))
+    if status != 200:
+        raise FawvwApiError(f"operationlist HTTP {status}: {text[:300]}", status)
+    data = json.loads(text)
+    return str(((data.get("operationList") or {}).get("userId")) or "")
+
+
+async def get_health_report(
+    session: aiohttp.ClientSession,
+    access_token: str,
+    vin: str,
+    user_id: str,
+    mal_base: str = DEFAULT_MAL_BASE,
+    language: str = "zh-CN",
+) -> dict[str, Any]:
+    """车辆健康报告（VHR）：返回最新一份报告 / 历次报告字段。"""
+    url = (
+        f"{mal_base}/vehiclehealthreport/myreports/v1/vehicles/{vin}"
+        f"/users/{quote(user_id, safe='')}/vehicleHealthReports/history"
+    )
+    headers = _bearer(access_token)
+    headers["Accept-Language"] = language
+    status, text = await _request(session, "GET", url, headers=headers)
+    if status == 204:
+        return {}
+    if status != 200:
+        raise FawvwApiError(f"health report HTTP {status}: {text[:300]}", status)
+    return json.loads(text)
+
+
 # ---------------------------------------------------------------------------
 # 解析
 # ---------------------------------------------------------------------------
@@ -241,7 +281,233 @@ def parse_status(payload: dict[str, Any]) -> dict[str, Any]:
             if received_times
             else (max(sent_times) if sent_times else None)
         ),
+        "closure": parse_closure(raw),
         "raw": raw,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 车身开闭状态（VW 原始字段 id 与物理位置）
+#
+# 来源：VW 车联网 status 字段定义（与 ioBroker.vw-connect 的字段表一致）。
+# 状态值：open=1，locked=2，closed=3；车灯 0=unsupported，1=invalid，
+# 2=off，3=left，4=right，5=both。
+# ---------------------------------------------------------------------------
+_DOOR_FIELDS = {
+    "front_left": {
+        "name": "左前门",
+        "open": "0X0301040002",
+        "locked": "0X0301040001",
+        "safety": "0X0301040003",
+    },
+    "rear_left": {
+        "name": "左后门",
+        "open": "0X0301040005",
+        "locked": "0X0301040004",
+        "safety": "0X0301040006",
+    },
+    "front_right": {
+        "name": "右前门",
+        "open": "0X0301040008",
+        "locked": "0X0301040007",
+        "safety": "0X0301040009",
+    },
+    "rear_right": {
+        "name": "右后门",
+        "open": "0X030104000B",
+        "locked": "0X030104000A",
+        "safety": "0X030104000C",
+    },
+}
+
+_WINDOW_FIELDS = {
+    "front_left": {
+        "name": "左前车窗",
+        "open": "0X0301050001",
+        "position": "0X0301050002",
+    },
+    "rear_left": {
+        "name": "左后车窗",
+        "open": "0X0301050003",
+        "position": "0X0301050004",
+    },
+    "front_right": {
+        "name": "右前车窗",
+        "open": "0X0301050005",
+        "position": "0X0301050006",
+    },
+    "rear_right": {
+        "name": "右后车窗",
+        "open": "0X0301050007",
+        "position": "0X0301050008",
+    },
+    "sunroof": {
+        "name": "天窗",
+        "open": "0X030105000B",
+        "position": "0X030105000C",
+    },
+}
+
+_TRUNK_FIELDS = {
+    "name": "后备箱",
+    "open": "0X030104000E",
+    "locked": "0X030104000D",
+    "safety": "0X030104000F",
+}
+
+_HOOD_FIELDS = {
+    "name": "前舱",
+    "open": "0X0301040011",
+    "locked": "0X0301040010",
+    "safety": "0X0301040012",
+}
+
+_PARKING_LIGHT_FIELD = "0X0301010001"
+_PARKING_LIGHT_LABELS = {
+    "0": "不支持",
+    "1": "无效",
+    "2": "关闭",
+    "3": "左侧驻车灯",
+    "4": "右侧驻车灯",
+    "5": "两侧驻车灯",
+}
+
+
+def _raw_value(raw: dict[str, Any], field_id: str) -> str | None:
+    item = raw.get(field_id)
+    if not isinstance(item, dict):
+        return None
+    value = item.get("value")
+    return None if value is None else str(value)
+
+
+def _open_state(raw: dict[str, Any], field_id: str) -> bool | None:
+    """open=1；closed=3；2 是锁状态，不在开闭字段里推断。"""
+    value = _raw_value(raw, field_id)
+    if value == "1":
+        return True
+    if value == "3":
+        return False
+    return None
+
+
+def _lock_state(raw: dict[str, Any], field_id: str) -> bool | None:
+    item = raw.get(field_id) or {}
+    text_id = str(item.get("textId") or "")
+    value = str(item.get("value")) if item.get("value") is not None else None
+    if text_id.endswith("unlocked"):
+        return False if value == "3" else None
+    if text_id.endswith("locked"):
+        return True if value == "2" else None
+    return None
+
+
+def _position(raw: dict[str, Any], field_id: str) -> int | None:
+    value = _raw_value(raw, field_id)
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _any_open_entries(entries: dict[str, dict[str, Any]]) -> bool | None:
+    states = [entry.get("open") for entry in entries.values()]
+    if any(state is True for state in states):
+        return True
+    if states and all(state is False for state in states):
+        return False
+    return None
+
+
+def parse_closure(raw: dict[str, Any]) -> dict[str, Any]:
+    """把 status.raw 里的门/窗/前舱/后备箱/车灯映射成物理位置。"""
+    doors = {}
+    for key, spec in _DOOR_FIELDS.items():
+        open_id = spec["open"]
+        locked_id = spec["locked"]
+        doors[key] = {
+            "name": spec["name"],
+            "open": _open_state(raw, open_id),
+            "locked": _lock_state(raw, locked_id),
+            "raw_open": _raw_value(raw, open_id),
+            "raw_locked": _raw_value(raw, locked_id),
+            "text_open": (raw.get(open_id) or {}).get("textId"),
+            "text_locked": (raw.get(locked_id) or {}).get("textId"),
+        }
+
+    windows = {}
+    for key, spec in _WINDOW_FIELDS.items():
+        open_id = spec["open"]
+        position_id = spec["position"]
+        windows[key] = {
+            "name": spec["name"],
+            "open": _open_state(raw, open_id),
+            "position": _position(raw, position_id),
+            "raw_open": _raw_value(raw, open_id),
+            "raw_position": _raw_value(raw, position_id),
+            "text_open": (raw.get(open_id) or {}).get("textId"),
+        }
+
+    def lid(spec: dict[str, str]) -> dict[str, Any]:
+        return {
+            "name": spec["name"],
+            "open": _open_state(raw, spec["open"]),
+            "locked": _lock_state(raw, spec["locked"]),
+            "raw_open": _raw_value(raw, spec["open"]),
+            "raw_locked": _raw_value(raw, spec["locked"]),
+            "text_open": (raw.get(spec["open"]) or {}).get("textId"),
+            "text_locked": (raw.get(spec["locked"]) or {}).get("textId"),
+        }
+
+    hood = lid(_HOOD_FIELDS)
+    trunk = lid(_TRUNK_FIELDS)
+
+    light_value = _raw_value(raw, _PARKING_LIGHT_FIELD)
+    light_on: bool | None
+    if light_value == "2":
+        light_on = False
+    elif light_value in ("3", "4", "5"):
+        light_on = True
+    else:
+        light_on = None
+    lights = {
+        "name": "车灯",
+        "on": light_on,
+        "raw": light_value,
+        "label": _PARKING_LIGHT_LABELS.get(light_value or ""),
+    }
+
+    doors_open = _any_open_entries(doors)
+    windows_open = _any_open_entries(windows)
+    states = [
+        doors_open,
+        windows_open,
+        hood["open"],
+        trunk["open"],
+        windows["sunroof"]["open"],
+        light_on,
+    ]
+    if any(state is True for state in states):
+        summary = "未关闭"
+        all_closed = False
+    elif all(state is False for state in states):
+        summary = "正常关闭"
+        all_closed = True
+    else:
+        summary = "未知"
+        all_closed = None
+
+    return {
+        "doors": doors,
+        "windows": windows,
+        "hood": hood,
+        "trunk": trunk,
+        "sunroof": windows["sunroof"],
+        "lights": lights,
+        "doors_open": doors_open,
+        "windows_open": windows_open,
+        "summary": summary,
+        "all_closed": all_closed,
     }
 
 
@@ -307,6 +573,160 @@ def parse_position(payload: dict[str, Any]) -> dict[str, Any] | None:
         "gcj02_latitude": round(lat_gcj, 6),
         "gcj02_longitude": round(lon_gcj, 6),
         "ts": pos.get("timestampCarSentUTC") or pos.get("timestampCarSent"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 车辆健康报告（VHR）
+# ---------------------------------------------------------------------------
+_HEALTH_SYSTEM_KEYS = ("engine", "brake", "tire", "lighting", "assistance", "comfort")
+
+# 已从 App 的错误码表/预警文案确认的常见预警 → 系统映射。
+# 未收录的预警仍会进入 warnings / 告警数，只是不会把某个系统标成异常。
+_WARNING_CATEGORY_BY_CODE = {
+    "A244": "tire",
+    "A245": "tire",
+    "A246": "tire",
+    "A247": "tire",
+    "A248": "tire",
+    "A52B": "tire",
+    "A52C": "tire",
+    "A52E": "tire",
+    "A308": "lighting",
+    "A309": "lighting",
+}
+
+
+def _parse_utc(value: Any) -> datetime | None:
+    """解析 VHR 的 UTC 时间（Z 结尾或没有时区都按 UTC 处理）。"""
+    if not value:
+        return None
+    try:
+        text = str(value).strip().replace("Z", "+00:00")
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def _warning_code(text_id: Any) -> str:
+    """warning.msgA244 / warning.A244 -> A244。"""
+    raw = str(text_id or "").rsplit(".", 1)[-1].upper()
+    if raw.startswith("MSG"):
+        raw = raw[3:]
+    return raw
+
+
+def parse_health_report(payload: dict[str, Any]) -> dict[str, Any]:
+    """把 VHR history 响应解析成集成用的扁平数据。
+
+    App 的 HealthReportsActivity 会调用 SDK 的 getCarHealthReport，
+    展示 reportDate / warnings / 6 个 WarningCategory。这里只依赖
+    服务端字段；App 的「立即检测」按钮实测只是重新拉这份数据。
+    """
+    vehicle_data = payload.get("vehicleData") or {}
+    data_list = vehicle_data.get("dataList") or {}
+    if isinstance(data_list, dict):
+        datas = data_list.get("data")
+    else:
+        datas = data_list
+    if isinstance(datas, dict):
+        datas = [datas]
+    if not isinstance(datas, list):
+        datas = []
+
+    fields: list[dict[str, Any]] = []
+    for item in datas:
+        if isinstance(item, dict):
+            fields.extend(item.get("field") or [])
+
+    non_warning = [
+        f for f in fields if not str(f.get("textId") or "").startswith("warning.")
+    ]
+    warning_fields = [
+        f for f in fields if str(f.get("textId") or "").startswith("warning.")
+    ]
+
+    # 报告时间 = 非 warning 字段里最新的“车辆发出时间”；与 App 日志一致。
+    report_dts = [
+        dt
+        for dt in (_parse_utc(f.get("tsCarSentUtc")) for f in non_warning)
+        if dt is not None
+    ]
+    report_dt = max(report_dts) if report_dts else None
+
+    def num(fid: str) -> float | None:
+        for f in non_warning:
+            if str(f.get("id") or "").upper() == fid:
+                try:
+                    return float(f.get("value"))
+                except (TypeError, ValueError):
+                    return None
+        return None
+
+    raw_warnings: list[dict[str, Any]] = []
+    for f in warning_fields:
+        text_id = str(f.get("textId") or "")
+        code = _warning_code(text_id)
+        category = str(f.get("category") or _WARNING_CATEGORY_BY_CODE.get(code) or "other").lower()
+        raw_warnings.append(
+            {
+                "id": f.get("id"),
+                "text_id": text_id,
+                "code": code,
+                "category": category,
+                "ts": f.get("tsCarSentUtc") or f.get("tsCarSent"),
+                "pic_id": f.get("picId"),
+            }
+        )
+
+    # 与 App 观测一致：报告快照之前的旧 warning 不算当前告警。
+    active_warnings: list[dict[str, Any]] = []
+    for warning in raw_warnings:
+        warn_dt = _parse_utc(warning.get("ts"))
+        if report_dt is None or warn_dt is None or warn_dt >= report_dt:
+            active_warnings.append(warning)
+
+    systems = {key: "正常" for key in _HEALTH_SYSTEM_KEYS}
+    for warning in active_warnings:
+        category = warning.get("category")
+        if category in systems:
+            systems[category] = "异常"
+
+    warning_count = len(active_warnings)
+    if warning_count:
+        # App 的扣分公式未在可读 dex 中恢复；这里先给出保守估算，
+        # 同时用 score_estimated 明确标记。无告警时与 App 一样是 100。
+        score = max(0, 100 - 10 * warning_count)
+        summary = f"发现 {warning_count} 项告警，请查看检测详情"
+    else:
+        score = 100
+        summary = "车况一切正常，请继续保持"
+
+    return {
+        "report_time": report_dt.isoformat().replace("+00:00", "Z") if report_dt else None,
+        "warnings": active_warnings,
+        "raw_warning_count": len(raw_warnings),
+        "warning_count": warning_count,
+        "score": score,
+        "score_estimated": warning_count > 0,
+        "summary": summary,
+        "systems": systems,
+        "mileage": num("0X0101010002"),
+        "oil_service_km": (
+            -num("0X0203010001") if num("0X0203010001") is not None else None
+        ),
+        "oil_service_days": (
+            -num("0X0203010002") if num("0X0203010002") is not None else None
+        ),
+        "inspection_km": (
+            -num("0X0203010003") if num("0X0203010003") is not None else None
+        ),
+        "inspection_days": (
+            -num("0X0203010004") if num("0X0203010004") is not None else None
+        ),
     }
 
 

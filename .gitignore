@@ -30,3 +30,6 @@ dist/
 fawvw_auth.json
 env.yaml
 .env
+
+# 本机旧条目兼容（含厂商签名密钥/设备标识，绝不入库）
+custom_components/fawvw_cn/_legacy_defaults.py

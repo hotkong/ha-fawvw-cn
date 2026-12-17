@@ -12,6 +12,7 @@ MANUFACTURER = "一汽大众"
 # 鉴权 / 接口
 # ---------------------------------------------------------------------------
 MBB_OAUTH_URL = "https://mbboauth-1d.prd.cn.vwg-connect.cn/mbbcoauth/mobile/oauth2/v1/token"
+DEFAULT_CLIENT_ID = "098666bd-22d8-4a31-bed6-fc2fa53641ea"
 DEFAULT_MAL_BASE = "https://mal-3a.prd.cn.dp.vwg-connect.cn/api"
 DEFAULT_FAL_BASE = "https://fal-3a.prd.cn.dp.vwg-connect.cn"
 MBB_SCOPE = "t2_fawvw:fal"
@@ -149,5 +150,52 @@ SENSORS: dict[str, dict] = {
         "device_class": "speed",
         "state_class": "measurement",
         "icon": "mdi:speedometer",
+    },
+}
+
+# ---------------------------------------------------------------------------
+# 车辆健康报告（VHR）的 6 个系统
+# 对应 App 的「车辆健康报告」页：动力/刹车/轮胎/车灯/辅助/舒适
+# ---------------------------------------------------------------------------
+HEALTH_SYSTEMS: dict[str, dict] = {
+    "engine": {"name": "健康·动力系统", "icon": "mdi:engine"},
+    "brake": {"name": "健康·刹车系统", "icon": "mdi:car-brake-hold"},
+    "tire": {"name": "健康·轮胎系统", "icon": "mdi:tire"},
+    "lighting": {"name": "健康·车灯系统", "icon": "mdi:car-light-high"},
+    "assistance": {"name": "健康·辅助系统", "icon": "mdi:car-cruise-control"},
+    "comfort": {"name": "健康·舒适系统", "icon": "mdi:car-seat"},
+}
+
+# 车身开闭状态（对应 App 爱车页「正常关闭」弹层）
+CLOSURE_SENSORS: dict[str, dict] = {
+    "doors": {
+        "name": "车身·车门",
+        "device_class": "door",
+        "icon": "mdi:car-door",
+    },
+    "hood": {
+        "name": "车身·前舱",
+        "device_class": "opening",
+        "icon": "mdi:car-defrost-front",
+    },
+    "trunk": {
+        "name": "车身·后备箱",
+        "device_class": "opening",
+        "icon": "mdi:car-back",
+    },
+    "lights": {
+        "name": "车身·车灯",
+        "device_class": "problem",
+        "icon": "mdi:car-light-high",
+    },
+    "windows": {
+        "name": "车身·车窗",
+        "device_class": "window",
+        "icon": "mdi:car-windshield",
+    },
+    "sunroof": {
+        "name": "车身·天窗",
+        "device_class": "opening",
+        "icon": "mdi:window-closed-variant",
     },
 }
