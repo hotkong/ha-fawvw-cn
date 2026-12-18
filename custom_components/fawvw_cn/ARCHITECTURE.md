@@ -7,14 +7,14 @@
 | 文件 | 职责 |
 |---|---|
 | `manifest.json` | 集成元数据：`domain=fawvw_cn`、`config_flow`、`iot_class=cloud_polling`、`version=0.3.0` |
-| `const.py` | 域名、端点、App 版本头、配置项默认值、12 个常规传感器规格（`SENSORS`）、健康报告 6 个系统 + 车身开闭 6 项规格；不内置密钥或设备标识 |
+| `const.py` | 域名、端点、App 版本头、App 4.29.0 的全局 Client ID（`DEFAULT_CLIENT_ID`）、配置项默认值、12 个常规传感器规格（`SENSORS`）、健康报告 6 个系统 + 车身开闭 6 项规格；不内置签名密钥、VRF 私钥或个人 Did |
 | `sign.py` | 纯 Python SM3 / HMAC-SM3 + PBKDF2，生成 `x-fawvw-sign`；签名密钥由配置项传入 |
 | `oneapp.py` | oneapp-api：验证码登录、用 accessToken 换 idToken、`send_verification_code()` 发短信（securityCode 由 `vrf.py` 生成）；统一带签名与 App 头（Did/密钥由配置项传入） |
 | `vrf.py` | VRF `securityCode`：RSA-PKCS1v15-SHA256 签 `did|timestamp`，包成 protobuf `VRFCode{did,timestamp,sign,version=2}` 再 Base64；私钥是配置项 `vrf_key`，不内置 |
 | `api.py` | aiohttp 客户端：mbboauth 换票/刷新、车辆列表、status、position、operationlist userId、VHR 健康报告；响应解析（含车身开闭字段映射）、GCJ-02↔WGS-84、剩余量取反 |
 | `geocode.py` | 逆地理编码：高德 / OSM / auto / none，带缓存、OSM 限速 |
 | `coordinator.py` | 300s 轮询；access_token 提前 120s 刷新、401 强制刷新一次；refresh_token 轮换时写回 entry；refresh 失效抛 `ConfigEntryAuthFailed`；位置 204/失败保留最后已知位置，并用 `Store` 持久化；缓存 VHR userId 并拉健康报告（失败不影响主车况） |
-| `config_flow.py` | 添加/重新认证单屏表单（手机号+验证码(可空)+Client ID+签名密钥，高级折叠：VIN/Did/**VRF 私钥**/轮询间隔）；验证码留空且有 VRF 私钥 → 集成发码后进入 `verify_sent` / `reauth_verify_sent`；选项流程 |
+| `config_flow.py` | 添加表单（手机号+验证码，高级折叠：签名密钥必填/VIN/Did/**VRF 私钥**/轮询间隔；Client ID 使用内置值）；验证码留空且有 VRF 私钥 → 集成发码后进入 `verify_sent`；重新认证只显示手机号+验证码（沿用条目里的签名密钥/Did/VIN/轮询）→ 需要时进入 `reauth_verify_sent`；选项流程 |
 | `__init__.py` | setup/unload、按平台转发（sensor/binary_sensor/button/device_tracker）、仅选项变化时 reload |
 | `entity.py` | 共享 `device_info` + `FawvwEntity` 基类 |
 | `sensor.py` | 12 个常规传感器 + 数据更新 + 位置·地址 + 原始状态（默认禁用）+ 健康报告 10 个传感器 + 车身·状态汇总 |

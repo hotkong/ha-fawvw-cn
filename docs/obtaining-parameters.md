@@ -1,34 +1,30 @@
 # 如何获取协议参数（脱敏版）
 
-> 本文只说明**从哪里获得**这三个参数以及如何验证，**不包含任何实际密钥、Client ID、设备标识、手机号或 VIN**。
+> 本文只说明**从哪里获得**用户仍需提供的参数以及如何验证，**不包含任何实际密钥、Client ID、设备标识、手机号或 VIN**。
 > 拿到的值只填进你自己的 Home Assistant，不要提交到本仓库、Issue、讨论区、群聊或任何公开位置。
 > 本项目与一汽大众官方无关；请只操作自己的车辆和账号，并自行评估、遵守 App 的许可与厂商条款。
 
 ## 0. 适用版本与前提
 
 - 本项目按 **一汽大众官方 App 4.29.0（Android）** 的接口与参数适配；App 升级后，Client ID、Did 格式、签名密钥和接口都可能变化。
+- **从 v0.3.0 起 Client ID 已内置**（App 4.29.0 的全局固定值），用户不再需要提取或填写。
 - App 的 APK 带有加固壳，业务代码静态分析收益低；登录/车况链路还可能做证书固定，普通手机代理抓包通常看不到明文业务请求。
 - 获取这些值需要能读取**你自己 App 的私有数据 / native 库**的调试环境（root 设备、可调试的自己的安装，或从自己设备提取 APK 后分析）。App 可能检测 Magisk / LSPosed / Frida 等环境并退出——先确保 App 能在你的调试方式下正常运行，再尝试提取。
 - 本项目不再提供自动提取工具；以下是从 4.29.0 实测过的路线整理出的复现步骤，**不同版本/设备的偏移和检测策略可能不同**。
 
-## 1. 三个参数
+## 1. 用户仍需提供的参数
 
 | 表单字段 | 必填 | 含义 | 提取难度 |
 |---|---|---|---|
-| Client ID | 是 | mbboauth 的 `X-Client-Id`；App 全局固定值，所有用户相同 | 低：请求头或 App 数据里可看到 |
+| App signing secret | 是（首次添加） | oneapp-api 的 `x-fawvw-sign` 签名密钥（PBKDF2-HMAC-SHA256 + HMAC-SM3） | 高：需分析 native 库，网络流量里没有 |
 | App Did | 否 | App 的设备标识请求头，形如 `VW_APP_<型号>_<设备串>_Android12_4.29.0` | 中：请求头 / 内存里可看到；也可先留空让集成生成 |
-| App signing secret | 是 | oneapp-api 的 `x-fawvw-sign` 签名密钥（PBKDF2-HMAC-SHA256 + HMAC-SM3） | 高：需分析 native 库，网络流量里没有 |
+| VRF private key | 否 | App 发短信时生成 `securityCode` 的 RSA 私钥（PKCS#8 base64） | 高：需分析 native 库；不填则照旧在 App 里取码 |
 
-## 2. Client ID
+## 2. Client ID（v0.3.0 起已内置）
 
-它在 App 换 MBB token 的请求里作为请求头 `X-Client-Id` 出现（mbboauth 主机），也是 App 内置的全局值，不是你的账号密码。
+Client ID 是 App 换 MBB token 时请求头 `X-Client-Id` 的全局固定值，所有用户相同，不是账号密码或个人凭据。
 
-获取路线：
-
-1. **看请求头**：用能抓到 App 明文请求的调试手段，找到登录后换取 MBB token 的请求，记下请求头 `X-Client-Id`。
-2. **看 App 私有数据**：在有 root/调试能力的环境里，查看 App 的 `shared_prefs/Faw-SharedPreference.xml`（或内存字符串），搜索 `CARNETLIB_CLIENTID` 相关键；它的值就是 Client ID。
-
-> 不同 App 版本的键名可能不同。该值是 App 全局的，但本仓库仍不内置；请填进自己的 HA 配置条目。
+**v0.3.0 起它已内置在集成中，添加和重新认证时都不需要填写或提取。** 如果未来 App 版本更换了该值，需要升级集成适配；用户不必在自己的配置里保存它。
 
 ## 3. App Did
 
@@ -93,7 +89,7 @@ sign    = Base64_NO_WRAP(HMAC-SM3(key, msg))
 
 按顺序检查：
 
-1. **Client ID / signing secret 是否填反或复制错**；表单会直接提示 `missing_settings`。
+1. **App signing secret 是否复制错**；缺失或为空时表单会直接提示 `missing_settings`。Client ID 已内置，不需要填写。
 2. **Did 是否可用**：留空会自动生成 `VW_APP_HA_<16hex>_Android12_4.29.0`（已验证可发码、可登录）；如果失败，再填自己 App 的 Did 重试。
 3. **验证码是否已过期**：默认在官方 App 里点「获取验证码」后把码填进表单；若填了 VRF 私钥且验证码留空，集成会在提交时自己发送。两种情况验证码放久了都会过期，重新发一次即可。
 4. **scope / 接口版本**：本项目固定使用 `t2_fawvw:fal`，`/api` 走 mal-*，`/fs-car` 走 fal-*；App 大版本升级后可能需要重新适配。
@@ -101,9 +97,9 @@ sign    = Base64_NO_WRAP(HMAC-SM3(key, msg))
 
 ## 6. 参考项目与来源
 
-- [`hytaoist/faw-vw-auto`](https://github.com/hytaoist/faw-vw-auto)：已归档的旧项目，登录接口与当前版本不同，只能作为历史参考，**不能用它直接拿到这里的三个参数**；
+- [`hytaoist/faw-vw-auto`](https://github.com/hytaoist/faw-vw-auto)：已归档的旧项目，登录接口与当前版本不同，只能作为历史参考，**不能用它直接拿到这里的签名密钥或 VRF 私钥**；
 - [`its-me-prash/vwgroup-connect-ha`](https://github.com/its-me-prash/vwgroup-connect-ha)：欧盟 VAG 云栈实现，架构可参考，但中国区使用不同的主权栈，**不能直接复用**；
-- 本项目遵守工作区的公开内容规范：**公开仓库不内置厂商密钥和设备标识**；如果需要参数，按上面路线从自己的 App 提取。
+- 本项目遵守公开内容规范：**公开仓库不内置厂商密钥和个人设备标识**；Client ID 是 App 全局固定值，已按版本内置。其他需要的参数按上面路线从自己的 App 提取。
 
 ## 7. 免责声明
 
