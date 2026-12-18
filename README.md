@@ -6,7 +6,7 @@
 > **仓库**：[hotkong/ha-fawvw-cn](https://github.com/hotkong/ha-fawvw-cn) ｜ **安装**：HACS 自定义仓库
 > 只读集成：读取车况、健康报告、定位与车身开闭状态，不含远程控制。
 <img width="378" height="697" alt="image" src="https://github.com/user-attachments/assets/a6b37348-61cb-4165-bb12-f57da872bc5e" />
-<img width="506" height="780" alt="image" src="https://github.com/user-attachments/assets/d9e9863f-c81f-419d-ba52-3639fbae1491" />
+<img width="404" height="624" alt="image" src="https://github.com/user-attachments/assets/d9e9863f-c81f-419d-ba52-3639fbae1491" />
 
 ## 功能
 
