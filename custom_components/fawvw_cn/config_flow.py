@@ -122,6 +122,11 @@ def _mbb_error_key(err: FawvwApiError) -> str:
     return "mbb_exchange_failed"
 
 
+def _login_log_level(key: str) -> int:
+    """验证码错误/限流保持 warning；其余登录阻塞用 error 便于默认日志级别看到。"""
+    return logging.WARNING if key in ("invalid_code", "rate_limited") else logging.ERROR
+
+
 def _user_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
     """单屏表单：account 只放登录信息；签名参数等放 Advanced。
 
@@ -539,11 +544,17 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 session, mobile, code, did=did, secret=sign_secret
             )
         except OneAppError as err:
-            _LOGGER.warning("fawvw: sms login failed: %s", err)
-            errors["base"] = _login_error_key(err)
+            key = _login_error_key(err)
+            _LOGGER.log(
+                _login_log_level(key),
+                "fawvw: sms login failed (%s): %s",
+                key,
+                err,
+            )
+            errors["base"] = key
             return None, errors
         except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.warning("fawvw: sms login connection failed: %s", err)
+            _LOGGER.error("fawvw: sms login connection failed: %s", err)
             errors["base"] = "cannot_connect"
             return None, errors
 
@@ -557,7 +568,7 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     session, oneapp_access, did=did, secret=sign_secret
                 )
             except OneAppError as err:
-                _LOGGER.warning("fawvw: get idToken failed: %s", err)
+                _LOGGER.error("fawvw: get idToken failed: %s", err)
                 key = _login_error_key(err)
                 errors["base"] = (
                     key
@@ -566,11 +577,12 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
                 return None, errors
             except (aiohttp.ClientError, TimeoutError) as err:
-                _LOGGER.warning("fawvw: get idToken connection failed: %s", err)
+                _LOGGER.error("fawvw: get idToken connection failed: %s", err)
                 errors["base"] = "cannot_connect"
                 return None, errors
 
         if not oneapp_id_token:
+            _LOGGER.error("fawvw: login returned no idToken")
             errors["base"] = "id_token_failed"
             return None, errors
 
@@ -578,17 +590,18 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         try:
             exchanged = await exchange_id_token(session, oneapp_id_token, client_id)
         except FawvwApiError as err:
-            _LOGGER.warning("fawvw: mbb exchange failed: %s", err)
+            _LOGGER.error("fawvw: mbb exchange failed: %s", err)
             errors["base"] = _mbb_error_key(err)
             return None, errors
         except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.warning("fawvw: mbb exchange connection failed: %s", err)
+            _LOGGER.error("fawvw: mbb exchange connection failed: %s", err)
             errors["base"] = "cannot_connect"
             return None, errors
 
         refresh_token = str(exchanged.get("refresh_token") or "")
         access_token = str(exchanged.get("access_token") or "")
         if not refresh_token:
+            _LOGGER.error("fawvw: mbb exchange returned no refresh_token")
             errors["base"] = "mbb_exchange_failed"
             return None, errors
 
