@@ -1,7 +1,7 @@
 # 一汽大众车况（fawvw_cn）
 
 > Home Assistant 自定义集成：把一汽大众（FAW-Volkswagen）车辆的云端车况接入 HA。
-> **状态：v0.3.0（2026-12-18）**
+> **状态：v0.3.1（2026-12-19）**
 > 已在 Home Assistant 上以「手机号 + 短信验证码」方式登录并轮询；短信验证码默认在官方 App 里点「获取验证码」，也可选择填 VRF 私钥由集成自己发送。
 > **仓库**：[hotkong/ha-fawvw-cn](https://github.com/hotkong/ha-fawvw-cn) ｜ **安装**：HACS 自定义仓库
 > 只读集成：读取车况、健康报告、定位与车身开闭状态，不含远程控制。
@@ -18,7 +18,7 @@
 | 定位（1） | `device_tracker`（GPS，GCJ-02 已转为 WGS-84；属性含原始 GCJ-02 坐标与逆地理编码地址） |
 | 按钮（1） | 「刷新车况」：立刻拉一次 status / position，不等下一个轮询周期 |
 | 诊断 | 设置 → 设备与服务 → 一汽大众 → 下载诊断信息（token、签名密钥、VIN、手机号只输出 set/missing） |
-| 重新认证 | `refresh_token` 过期/失效时自动弹出 reauth 表单，只需手机号 + 验证码；签名密钥、Did、VIN、轮询间隔沿用已有条目 |
+| 重新认证 | `refresh_token` 过期/失效时自动弹出 reauth 表单，只需手机号 + 验证码；签名密钥、Did、VIN、轮询间隔沿用已有条目。登录失败会回到完整表单，可在「高级」里修正 Did 和签名密钥，不会卡在验证码页 |
 
 > 共 **34 个已注册实体**（26 sensor + 6 binary_sensor + tracker + button），其中 `原始状态` 默认禁用，因此首次添加后默认启用 33 个。
 >
@@ -64,7 +64,8 @@ HACS → 自定义仓库 → 添加 `https://github.com/hotkong/ha-fawvw-cn` →
   - **可选（集成发码）**：在「高级」里填 VRF 私钥、验证码留空 → 提交后集成自己发短信，下一步填验证码。
 - 登录和之后的小时级 token 续期由集成完成。
 - 登录后拿到 `idToken`，再换 MBB `access_token`（1 小时）+ `refresh_token`（约 5.5 个月）。
-- `refresh_token` 过期/失效（HTTP 400/401/403）→ HA 自动进入重新认证；**reauth 只显示手机号 + 验证码**，Client ID 已内置，签名密钥、Did、VIN、轮询沿用条目；成功后更新原条目并 reload，不需要删除集成。
+- `refresh_token` 过期/失效（HTTP 400/401/403）→ HA 自动进入重新认证；**reauth 默认只显示手机号 + 验证码**，Client ID 已内置，签名密钥、Did、VIN、轮询沿用条目；登录失败会回到完整表单，并在「高级」里允许修正 Did 和签名密钥；成功后更新原条目并 reload，不需要删除集成。
+- 登录失败会按原因给出不同提示（验证码/频率、签名参数、账号未被 MBB 识别、idToken 或 MBB 换票失败）；详细响应仍在 HA 日志的 `fawvw:` 行里。
 - 已有条目时再次提交添加表单会**就地更新**，不会产生重复实体。
 - 若在手机 App 里用同一账号重新登录，可能把 `refresh_token` 顶成 `invalid_grant`；此时在 HA 里重新认证一次即可。
 
