@@ -37,19 +37,28 @@
       },
       "reauth_confirm": {
         "title": "Re-authenticate FAW-VW",
-        "description": "Your credentials have expired. The signing parameters are reused from the entry; you only need to enter the phone number and the SMS code.\n\nIf a VRF private key is stored, the code can be left empty so the integration sends the SMS itself; otherwise the code is required.\n\nEntry: {title}",
+        "description": "Your credentials have expired. Enter the phone number and the SMS code; the stored signing parameters are reused.\n\nIf a VRF private key is stored, the code can be left empty so the integration sends the SMS itself; otherwise the code is required.\n\nIf login fails, you will return to this form and can correct the Did and App signing secret under Advanced.\n\nEntry: {title}",
         "sections": {
           "account": {
             "name": "Account",
             "data": {
               "mobile": "Phone number",
-              "verification_code": "SMS verification code",
-              "sign_secret": "App signing secret"
+              "verification_code": "SMS verification code"
             },
             "data_description": {
               "mobile": "The phone number you use to sign in to the App.",
-              "verification_code": "The code sent to your phone; leave empty if you provide the VRF private key.",
-              "sign_secret": "The App signing secret (App 4.29.0). Shown only when the existing entry has no stored signing secret."
+              "verification_code": "The code sent to your phone; leave empty if a VRF private key is stored."
+            }
+          },
+          "advanced": {
+            "name": "Advanced (protocol parameters)",
+            "data": {
+              "did": "App Did (optional)",
+              "sign_secret": "App signing secret"
+            },
+            "data_description": {
+              "did": "Prefilled from the entry. Change it only if the SMS code was requested by a different App installation.",
+              "sign_secret": "Leave empty to keep the stored signing secret. If no secret is stored, this field is required."
             }
           }
         }
@@ -98,6 +107,13 @@
     "error": {
       "need_mobile": "Enter the phone number",
       "invalid_code": "Invalid SMS code or login failed",
+      "rate_limited": "Too many requests; please wait and try again",
+      "signature_failed": "Signing parameters rejected; check the App signing secret and Did",
+      "upstream_error": "OneApp service error; please try again later",
+      "login_failed": "Login failed; check the SMS code, signing secret, Did and account status (see logs)",
+      "id_token_failed": "Failed to get idToken; check Did/signing secret or request a new code",
+      "mbb_exchange_failed": "MBB token exchange failed; check that the account has vehicle services enabled",
+      "unknown_user": "MBB does not recognize this account; use an account with vehicle services",
       "invalid_auth": "Token exchange failed",
       "cannot_connect": "Connection or status API failed",
       "no_vehicle": "No vehicle found",

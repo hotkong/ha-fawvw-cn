@@ -37,19 +37,28 @@
       },
       "reauth_confirm": {
         "title": "重新认证 · 一汽大众",
-        "description": "登录凭据已过期。签名参数沿用条目中保存的值，无需重新填写；只需填写手机号和短信验证码。\n\n若条目里存有 VRF 私钥，验证码可留空由集成发送；未保存 VRF 私钥时验证码必填。\n\n当前条目：{title}",
+        "description": "登录凭据已过期。请填写手机号和短信验证码，签名参数默认沿用条目中保存的值。\n\n若条目里存有 VRF 私钥，验证码可留空由集成发送；未保存 VRF 私钥时验证码必填。\n\n登录失败会回到本页，可在「高级」里修正 Did 和 App 签名密钥。\n\n当前条目：{title}",
         "sections": {
           "account": {
             "name": "账号",
             "data": {
               "mobile": "手机号",
-              "verification_code": "短信验证码",
-              "sign_secret": "App 签名密钥"
+              "verification_code": "短信验证码"
             },
             "data_description": {
               "mobile": "App 登录用的手机号",
-              "verification_code": "App 发到手机的 6 位验证码；若在「高级」里填了 VRF 私钥，这里可以留空",
-              "sign_secret": "App 4.29.0 的签名密钥。仅当已有条目没有保存签名密钥时才会出现，填一次后重新认证不再显示。"
+              "verification_code": "App 发到手机的 6 位验证码；若条目里已保存 VRF 私钥，这里可以留空"
+            }
+          },
+          "advanced": {
+            "name": "高级（协议参数）",
+            "data": {
+              "did": "App Did（可选）",
+              "sign_secret": "App 签名密钥"
+            },
+            "data_description": {
+              "did": "默认沿用条目里的 Did；只有验证码来自另一台 App 安装时才需要修改。",
+              "sign_secret": "留空沿用已保存的签名密钥；条目里没有保存签名密钥时此字段必填。"
             }
           }
         }
@@ -98,6 +107,13 @@
     "error": {
       "need_mobile": "请填写手机号",
       "invalid_code": "短信验证码无效或登录失败",
+      "rate_limited": "请求过于频繁，请稍后再试",
+      "signature_failed": "签名参数被拒绝：请检查 App 签名密钥和 Did",
+      "upstream_error": "OneApp 服务异常，请稍后再试",
+      "login_failed": "登录失败：请检查验证码、签名密钥、Did 和账号状态（详细原因见日志）",
+      "id_token_failed": "获取 idToken 失败：请检查 Did/签名密钥，或重新获取验证码",
+      "mbb_exchange_failed": "MBB 换票失败：请确认账号已开通车联网服务",
+      "unknown_user": "MBB 不认识该账号：请使用已开通车联网/绑定车辆的账号",
       "invalid_auth": "换票失败：token 无效或已过期",
       "cannot_connect": "连接失败或车况接口返回错误",
       "no_vehicle": "该账号下没有车辆",

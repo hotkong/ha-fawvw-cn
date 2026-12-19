@@ -87,6 +87,41 @@ def _generate_did() -> str:
     return f"VW_APP_HA_{uuid.uuid4().hex[:16]}_Android12_4.29.0"
 
 
+def _oneapp_detail(err: OneAppError) -> str:
+    """取 OneAppError 的响应细节，避免把请求路径当成错误关键词。"""
+    message = str(err)
+    if "HTTP" in message:
+        message = message.split("HTTP", 1)[1]
+    return message.lower()
+
+
+def _login_error_key(err: OneAppError) -> str:
+    """把验证码登录接口错误分成可操作的类别。"""
+    detail = _oneapp_detail(err)
+    status = getattr(err, "status", None)
+    if status == 429 or any(
+        token in detail for token in ("too many", "rate limit", "频繁", "次数过多")
+    ):
+        return "rate_limited"
+    if status is not None and status >= 500:
+        return "upstream_error"
+    if any(
+        token in detail
+        for token in ("oap_gateway_error.0010", "nonce", "签名", "signature")
+    ):
+        return "signature_failed"
+    if any(token in detail for token in ("验证码", "verification code", "sms code")):
+        return "invalid_code"
+    return "login_failed"
+
+
+def _mbb_error_key(err: FawvwApiError) -> str:
+    """区分 MBB 未知账号和其他换票错误。"""
+    if "unknown user" in str(err).lower():
+        return "unknown_user"
+    return "mbb_exchange_failed"
+
+
 def _user_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
     """单屏表单：account 只放登录信息；签名参数等放 Advanced。
 
@@ -112,7 +147,10 @@ def _user_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
             vol.Optional(_SECTION_ADVANCED): section(
                 vol.Schema(
                     {
-                        vol.Required(CONF_SIGN_SECRET): str,
+                        vol.Required(
+                            CONF_SIGN_SECRET,
+                            default=str(values.get(CONF_SIGN_SECRET) or ""),
+                        ): str,
                         vol.Optional(
                             "vin", default=str(values.get("vin") or "")
                         ): str,
@@ -144,10 +182,10 @@ def _reauth_schema(
     entry_data: dict[str, Any],
     overrides: dict[str, Any] | None = None,
 ) -> vol.Schema:
-    """重新认证只填手机号 + 验证码。
+    """重新认证：手机号 + 验证码，协议参数放在可展开的高级里。
 
-    签名密钥、Client ID、Did、VRF、VIN、轮询间隔都沿用条目里保存的值；
-    添加时已经配置过的协议参数不再要求用户重填。
+    默认沿用条目里的 Client ID / 签名密钥 / Did / VRF / VIN / 轮询间隔；
+    登录失败回到本表单时，允许在现场修正 Did 和签名密钥。
     """
     values = {**entry_data, **(overrides or {})}
     has_vrf = bool(str(entry_data.get(CONF_VRF_KEY) or "").strip())
@@ -165,19 +203,34 @@ def _reauth_schema(
     else:
         # 没有 VRF：验证码必填，避免用户留空提交后才收到错误。
         fields[vol.Required("verification_code")] = str
-    # 只有旧条目既没有保存签名密钥、本机也没有旧版默认值时，才显示这一项；
-    # 正常情况下重新认证不应再看到任何签名参数。
-    if not str(entry_data.get(CONF_SIGN_SECRET) or LEGACY_SIGN_SECRET).strip():
-        fields[
+
+    stored_secret = str(
+        entry_data.get(CONF_SIGN_SECRET) or LEGACY_SIGN_SECRET
+    ).strip()
+    advanced: dict[Any, Any] = {
+        vol.Optional(
+            CONF_DID,
+            default=str(
+                values.get(CONF_DID) or entry_data.get(CONF_DID) or LEGACY_DID or ""
+            ),
+        ): str,
+    }
+    if stored_secret:
+        # 留空 = 沿用条目中保存的签名密钥；填写 = 本次替换。
+        advanced[vol.Optional(CONF_SIGN_SECRET, default="")] = str
+    else:
+        advanced[
             vol.Required(
                 CONF_SIGN_SECRET,
                 default=str(values.get(CONF_SIGN_SECRET) or ""),
             )
         ] = str
+
     return vol.Schema(
         {
-            vol.Required(_SECTION_ACCOUNT): section(
-                vol.Schema(fields)
+            vol.Required(_SECTION_ACCOUNT): section(vol.Schema(fields)),
+            vol.Optional(_SECTION_ADVANCED): section(
+                vol.Schema(advanced), {"collapsed": True}
             ),
         }
     )
@@ -202,6 +255,8 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             flat = _flatten(user_input)
             mobile = str(flat.get("mobile") or "").strip()
+            self._mobile = mobile
+            self._flat = dict(flat)
             client_id = DEFAULT_CLIENT_ID
             sign_secret = str(flat.get(CONF_SIGN_SECRET) or "").strip()
             vrf_key = str(flat.get(CONF_VRF_KEY) or "").strip()
@@ -231,9 +286,11 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self._auto_sent = True
                     return await self.async_step_verify_sent()
                 # 发送失败：回到本表单
+        defaults = dict(self._flat) if self._flat else {"mobile": self._mobile}
+        defaults["verification_code"] = ""
         return self.async_show_form(
             step_id="user",
-            data_schema=_user_schema({"mobile": self._mobile}),
+            data_schema=_user_schema(defaults),
             errors=errors,
         )
 
@@ -270,6 +327,15 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         data=new_data,
                         options=options,
                     )
+
+            # 登录失败后回到完整表单，允许修改 Did / 签名密钥 / VIN 等参数。
+            defaults = dict(self._flat)
+            defaults["verification_code"] = ""
+            return self.async_show_form(
+                step_id="user",
+                data_schema=_user_schema(defaults),
+                errors=errors,
+            )
 
         step = "verify_sent" if self._auto_sent else "verify"
         return self.async_show_form(
@@ -310,9 +376,9 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
             sign_secret = (
                 str(
-                    entry_data.get(CONF_SIGN_SECRET)
+                    flat.get(CONF_SIGN_SECRET)
+                    or entry_data.get(CONF_SIGN_SECRET)
                     or LEGACY_SIGN_SECRET
-                    or flat.get(CONF_SIGN_SECRET)
                     or ""
                 ).strip()
             )
@@ -325,7 +391,8 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "need_code"
             else:
                 did = (
-                    str(entry_data.get(CONF_DID) or "").strip()
+                    str(flat.get(CONF_DID) or "").strip()
+                    or str(entry_data.get(CONF_DID) or "").strip()
                     or LEGACY_DID.strip()
                     or _generate_did()
                 )
@@ -387,6 +454,15 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     )
                     await self.hass.config_entries.async_reload(entry.entry_id)
                     return self.async_abort(reason="reauth_successful")
+
+            # 登录失败后回到 reauth_confirm；高级里可修正 Did / 签名密钥。
+            defaults = {**self._flat, "verification_code": ""}
+            return self.async_show_form(
+                step_id="reauth_confirm",
+                data_schema=_reauth_schema(entry_data, defaults),
+                errors=errors,
+                description_placeholders={"title": entry.title},
+            )
 
         step = "reauth_verify_sent" if self._auto_sent else "reauth_verify"
         return self.async_show_form(
@@ -464,7 +540,7 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
         except OneAppError as err:
             _LOGGER.warning("fawvw: sms login failed: %s", err)
-            errors["base"] = "invalid_code"
+            errors["base"] = _login_error_key(err)
             return None, errors
         except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.warning("fawvw: sms login connection failed: %s", err)
@@ -482,7 +558,12 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
             except OneAppError as err:
                 _LOGGER.warning("fawvw: get idToken failed: %s", err)
-                errors["base"] = "invalid_auth"
+                key = _login_error_key(err)
+                errors["base"] = (
+                    key
+                    if key in ("rate_limited", "signature_failed", "upstream_error")
+                    else "id_token_failed"
+                )
                 return None, errors
             except (aiohttp.ClientError, TimeoutError) as err:
                 _LOGGER.warning("fawvw: get idToken connection failed: %s", err)
@@ -490,7 +571,7 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return None, errors
 
         if not oneapp_id_token:
-            errors["base"] = "invalid_auth"
+            errors["base"] = "id_token_failed"
             return None, errors
 
         # 3) idToken → mbboauth → MBB refresh_token
@@ -498,7 +579,7 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             exchanged = await exchange_id_token(session, oneapp_id_token, client_id)
         except FawvwApiError as err:
             _LOGGER.warning("fawvw: mbb exchange failed: %s", err)
-            errors["base"] = "invalid_auth"
+            errors["base"] = _mbb_error_key(err)
             return None, errors
         except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.warning("fawvw: mbb exchange connection failed: %s", err)
@@ -508,7 +589,7 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         refresh_token = str(exchanged.get("refresh_token") or "")
         access_token = str(exchanged.get("access_token") or "")
         if not refresh_token:
-            errors["base"] = "invalid_auth"
+            errors["base"] = "mbb_exchange_failed"
             return None, errors
 
         # 4) 取车辆 / 校验 status

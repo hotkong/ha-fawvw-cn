@@ -37,7 +37,12 @@ from .const import (
 from .geocode import async_reverse_geocode
 
 _LOGGER = logging.getLogger(__name__)
-_STORAGE_VERSION = 1
+LOCATION_STORAGE_VERSION = 1
+
+
+def location_store_key(entry_key: str) -> str:
+    """Return the Store key for the last-known location."""
+    return f"{DOMAIN}_{entry_key}_last_location"
 
 
 class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -89,7 +94,7 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_ok_ts = 0.0
         entry_key = config_entry.entry_id if config_entry is not None else vin
         self._store = Store(
-            hass, _STORAGE_VERSION, f"{DOMAIN}_{entry_key}_last_location"
+            hass, LOCATION_STORAGE_VERSION, location_store_key(entry_key)
         )
         self._stored_position: dict[str, Any] | None = None
         self._stored_address: str | None = None

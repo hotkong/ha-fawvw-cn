@@ -1,7 +1,7 @@
 {
   "domain": "fawvw_cn",
   "name": "一汽大众车况",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "config_flow": true,
   "integration_type": "service",
   "iot_class": "cloud_polling",

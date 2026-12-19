@@ -7,20 +7,25 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_AMAP_KEY,
     CONF_CLIENT_ID,
     CONF_GEOCODE_PROVIDER,
     CONF_SCAN_INTERVAL,
+    DEFAULT_CLIENT_ID,
     DEFAULT_FAL_BASE,
     DEFAULT_GEOCODE_PROVIDER,
     DEFAULT_MAL_BASE,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
-from .coordinator import FawvwCoordinator
+from .coordinator import (
+    FawvwCoordinator,
+    LOCATION_STORAGE_VERSION,
+    location_store_key,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,14 +37,19 @@ PLATFORMS: list[Platform] = [
 ]
 
 
+def _entry_client_id(data: dict) -> str:
+    """Return the entry Client ID or the built-in App 4.29.0 value."""
+    return str(data.get(CONF_CLIENT_ID) or DEFAULT_CLIENT_ID).strip()
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = entry.data
     options = entry.options
-    client_id = str(data.get(CONF_CLIENT_ID) or "")
-    if not client_id:
-        raise ConfigEntryAuthFailed(
-            "client_id 未配置；请在集成里重新认证并填写协议参数"
-        )
+    client_id = _entry_client_id(data)
+    if not data.get(CONF_CLIENT_ID):
+        # v0.3.0 起 Client ID 是内置值；旧条目缺失时自动补写，避免误触发 reauth。
+        data = {**data, CONF_CLIENT_ID: client_id}
+        hass.config_entries.async_update_entry(entry, data=data)
     coordinator = FawvwCoordinator(
         hass,
         config_entry=entry,
@@ -84,3 +94,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """删除条目时清理按条目保存的最后已知位置。"""
+    await Store(
+        hass, LOCATION_STORAGE_VERSION, location_store_key(entry.entry_id)
+    ).async_remove()
