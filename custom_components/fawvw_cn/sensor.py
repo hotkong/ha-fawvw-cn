@@ -101,10 +101,10 @@ class FawvwSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
 
 
 class FawvwUpdatedSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
-    """数据更新时间：云端 TSS 收到主车况快照的时间（不是 HA 轮询时间）。"""
+    """车况·云端接收时间：云端 TSS 收到主车况快照的时间（不是 HA 轮询时间）。"""
 
     _attr_has_entity_name = True
-    _attr_name = "数据更新"
+    _attr_name = "车况·云端接收时间"
     _attr_icon = "mdi:clock-check-outline"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -168,10 +168,10 @@ class FawvwLocationSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
 
 
 class FawvwRawStatusSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
-    """原始状态（诊断）：把 textId -> value 全量放进属性。
+    """原始状态（诊断）：保留 /status 的原始 JSON 响应。
 
-    默认禁用（参考领克原始状态）：它是几十个字段的大 JSON 属性，
-    日常没必要占设备页/recorder，排障时在实体注册表里手动启用即可。
+    `raw_response` 是 `/status` 的原始 JSON（StoredVehicleDataResponse）。
+    默认禁用（参考领克原始状态）：属性体积较大，排障时再手动启用。
     """
 
     _attr_has_entity_name = True
@@ -197,14 +197,10 @@ class FawvwRawStatusSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         status = (self.coordinator.data or {}).get("status") or {}
         raw = status.get("raw") or {}
-        attrs: dict[str, Any] = {}
-        for fid, item in raw.items():
-            key = item.get("textId") or fid
-            # 同一 textId 出现多次（如多个车门的 door_closed）时用 id 后缀区分
-            if key in attrs:
-                key = f"{key}_{fid[-4:]}"
-            attrs[key] = item.get("value")
-        return attrs
+        return {
+            "raw_field_count": len(raw),
+            "raw_response": status.get("raw_response"),
+        }
 
 
 class FawvwHealthSystemSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
@@ -314,6 +310,16 @@ class FawvwHealthSummarySensor(CoordinatorEntity[FawvwCoordinator], SensorEntity
             return "mdi:help-circle-outline"
         return "mdi:alert-circle-outline" if warning_count else "mdi:check-circle-outline"
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        health = (self.coordinator.data or {}).get("health") or {}
+        return {
+            "warnings": health.get("warnings") or [],
+            "warning_count": health.get("warning_count"),
+            "raw_warning_count": health.get("raw_warning_count"),
+            "report_time": health.get("report_time"),
+        }
+
 
 class FawvwHealthWarningsSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
     _attr_has_entity_name = True
@@ -352,7 +358,7 @@ class FawvwHealthWarningsSensor(CoordinatorEntity[FawvwCoordinator], SensorEntit
 
 class FawvwHealthUpdatedSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
     _attr_has_entity_name = True
-    _attr_name = "健康·更新时间"
+    _attr_name = "健康·车辆上报时间"
     _attr_icon = "mdi:clock-check-outline"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_entity_category = EntityCategory.DIAGNOSTIC

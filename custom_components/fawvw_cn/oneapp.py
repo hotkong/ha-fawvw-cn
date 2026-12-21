@@ -30,6 +30,14 @@ class OneAppError(Exception):
         self.status = status
 
 
+def _response_access_token(value: str | None) -> str:
+    """从响应头 Authorization 提取新 accessToken（可能带 Bearer 前缀）。"""
+    token = str(value or "").strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    return token
+
+
 def _headers(
     did: str, sig: str, token: str = "", *, bearer: bool = True
 ) -> dict[str, str]:
@@ -64,6 +72,7 @@ async def _request(
     did: str,
     secret: str,
     bearer: bool = True,
+    token_out: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     ts = int(time.time() * 1000)
     nonce = uuid.uuid4().hex
@@ -82,6 +91,11 @@ async def _request(
         kwargs["data"] = body
     url = f"{ONAPP_BASE}{path}?{query}"
     async with session.request(method, url, **kwargs) as resp:
+        # App 的 SignAuthInterceptor 会在响应头 Authorization 下发新 token；
+        # 任何状态码都要先接住，避免刚下发的新 token 随着异常被丢掉。
+        new_token = _response_access_token(resp.headers.get("Authorization"))
+        if new_token and token_out is not None:
+            token_out["access_token"] = new_token
         raw = await resp.read()
         text = raw.decode("utf-8", "replace")
         if resp.status != 200:
@@ -142,6 +156,7 @@ async def get_vehicle_gps_list(
     *,
     did: str,
     secret: str,
+    token_out: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """实时车辆位置（App 的「爱车」页在车辆行驶时使用这个接口）。
 
@@ -164,6 +179,7 @@ async def get_vehicle_gps_list(
                 did=did,
                 secret=secret,
                 bearer=bearer,
+                token_out=token_out,
             )
         except OneAppError as err:
             last_err = err

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import timedelta
@@ -17,10 +18,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import (
     FawvwApiError,
+    extract_request_id,
     get_health_report,
     get_operation_user_id,
     get_position,
     get_status,
+    get_status_request_job,
     jwt_exp,
     now_expiry,
     parse_health_report,
@@ -28,6 +31,7 @@ from .api import (
     parse_position,
     parse_status,
     refresh_access,
+    request_status_update,
 )
 from .const import (
     CONF_ONAPP_ACCESS_TOKEN,
@@ -166,6 +170,51 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         await self._async_refresh_token()
 
+    async def async_request_status_report(self) -> dict[str, Any]:
+        """手动请求车端重新上报一次状态，并等待 VSR 请求完成。"""
+        await self._async_ensure_token()
+        response = await request_status_update(
+            self._session, self.access_token, self.vin, self.fal_base
+        )
+        request_id = extract_request_id(response)
+        result: dict[str, Any] = {
+            "ok": True,
+            "request_id": request_id,
+            "response": response,
+        }
+        if not request_id:
+            return result
+        for _ in range(6):
+            await asyncio.sleep(5)
+            try:
+                job = await get_status_request_job(
+                    self._session,
+                    self.access_token,
+                    self.vin,
+                    request_id,
+                    self.fal_base,
+                )
+            except (FawvwApiError, aiohttp.ClientError, TimeoutError) as err:
+                result["job_error"] = str(err)
+                break
+            result["job"] = job
+            request_status = (job.get("requestStatusResponse") or {}).get("status")
+            if request_status:
+                result["state"] = str(request_status)
+            if str(request_status or "").lower() in (
+                "request_successful",
+                "request_failed",
+                "succeeded",
+                "failed",
+            ):
+                break
+        if str(result.get("state") or "").lower() in (
+            "request_successful",
+            "succeeded",
+        ):
+            await self.async_request_refresh()
+        return result
+
     async def async_address(self, latitude: float, longitude: float) -> str | None:
         """逆地理编码（带缓存；失败不影响定位）。"""
         return await async_reverse_geocode(
@@ -202,6 +251,10 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not (
             self.oneapp_refresh_token and self.oneapp_did and self.sign_secret
         ):
+            _LOGGER.debug(
+                "fawvw: oneapp refresh unavailable "
+                "(missing refreshToken, Did or sign secret)"
+            )
             return False
         try:
             data = await refresh_oneapp_access_token(
@@ -215,6 +268,7 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         access = str(data.get("accessToken") or data.get("access_token") or "")
         if not access:
+            _LOGGER.debug("fawvw: oneapp refresh returned no accessToken")
             return False
         refresh = str(
             data.get("refreshToken")
@@ -235,14 +289,40 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _LOGGER.debug("fawvw: oneapp access token refreshed")
         return True
 
+    def _apply_oneapp_access_token(self, access: Any) -> bool:
+        """应用响应头下发的新 oneapp accessToken，并合并写回条目。"""
+        token = str(access or "").strip()
+        if not token or token == self.oneapp_access_token:
+            return False
+        self.oneapp_access_token = token
+        if self.config_entry is not None:
+            self.hass.config_entries.async_update_entry(
+                self.config_entry,
+                data={
+                    **dict(self.config_entry.data),
+                    CONF_ONAPP_ACCESS_TOKEN: token,
+                },
+            )
+        _LOGGER.debug("fawvw: oneapp accessToken updated from response header")
+        return True
+
     async def _async_fetch_oneapp_position(self) -> dict[str, Any] | None:
         """实时位置：oneapp get-gps-list；失败时由调用方回退 /cf 停车位置。"""
         if not self.oneapp_access_token:
+            _LOGGER.debug(
+                "fawvw: oneapp accessToken not saved; "
+                "falling back to /cf parking position"
+            )
             return None
         exp = jwt_exp(self.oneapp_access_token)
         if exp and exp < time.time() + 120:
             if not await self._async_refresh_oneapp_access():
+                _LOGGER.debug(
+                    "fawvw: oneapp accessToken expired/near expiry and "
+                    "refresh unavailable; falling back to /cf parking position"
+                )
                 return None
+        token_out: dict[str, Any] = {}
         try:
             data = await get_vehicle_gps_list(
                 self._session,
@@ -250,13 +330,21 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.vin,
                 did=self.oneapp_did,
                 secret=self.sign_secret,
+                token_out=token_out,
             )
         except OneAppError as err:
+            self._apply_oneapp_access_token(token_out.get("access_token"))
             if err.status != 401 and "ACCOUNT.TOKEN" not in str(err):
                 _LOGGER.debug("fawvw: oneapp gps failed: %s", err)
                 return None
             if not await self._async_refresh_oneapp_access():
+                _LOGGER.debug(
+                    "fawvw: oneapp gps rejected (%s) and refresh unavailable; "
+                    "falling back to /cf parking position",
+                    err,
+                )
                 return None
+            token_out = {}
             try:
                 data = await get_vehicle_gps_list(
                     self._session,
@@ -264,14 +352,24 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.vin,
                     did=self.oneapp_did,
                     secret=self.sign_secret,
+                    token_out=token_out,
                 )
             except (OneAppError, aiohttp.ClientError, TimeoutError) as retry_err:
+                self._apply_oneapp_access_token(token_out.get("access_token"))
                 _LOGGER.debug("fawvw: oneapp gps retry failed: %s", retry_err)
                 return None
         except (aiohttp.ClientError, TimeoutError) as err:
+            self._apply_oneapp_access_token(token_out.get("access_token"))
             _LOGGER.debug("fawvw: oneapp gps connection failed: %s", err)
             return None
-        return parse_oneapp_position(data)
+        self._apply_oneapp_access_token(token_out.get("access_token"))
+        position = parse_oneapp_position(data)
+        if position is None:
+            _LOGGER.debug(
+                "fawvw: oneapp gps returned no usable coordinates; "
+                "falling back to /cf parking position"
+            )
+        return position
 
     # ------------------------------------------------------------------ 轮询
     async def _async_update_data(self) -> dict[str, Any]:

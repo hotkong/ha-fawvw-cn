@@ -1,0 +1,3 @@
+request_status:
+  name: 请求车辆上报
+  description: 请求车辆重新上报一次车况（VSR statusreport），完成后刷新 coordinator。可能唤醒车辆，默认不参与轮询。

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
+import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.helpers.storage import Store
 
+from .api import FawvwApiError
 from .const import (
     CONF_AMAP_KEY,
     CONF_CLIENT_ID,
@@ -85,6 +88,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_options))
+    if not hass.services.has_service(DOMAIN, "request_status"):
+
+        async def _async_request_status(call: ServiceCall) -> dict[str, Any]:
+            coordinators = list(hass.data.get(DOMAIN, {}).values())
+            if len(coordinators) != 1:
+                return {
+                    "ok": False,
+                    "error": f"expected exactly one fawvw entry, got {len(coordinators)}",
+                }
+            try:
+                return await coordinators[0].async_request_status_report()
+            except (FawvwApiError, aiohttp.ClientError, TimeoutError) as err:
+                _LOGGER.error("fawvw: request status failed: %s", err)
+                return {"ok": False, "error": str(err)}
+
+        hass.services.async_register(
+            DOMAIN,
+            "request_status",
+            _async_request_status,
+            supports_response=SupportsResponse.OPTIONAL,
+        )
     return True
 
 

@@ -159,6 +159,68 @@ async def get_status(
     return json.loads(text)
 
 
+def extract_request_id(payload: Any) -> str:
+    """从 Car-Net 响应里取 requestId（兼容嵌套结构）。"""
+    if isinstance(payload, dict):
+        value = payload.get("requestId")
+        if value not in (None, ""):
+            return str(value)
+        for nested in payload.values():
+            found = extract_request_id(nested)
+            if found:
+                return found
+    elif isinstance(payload, list):
+        for nested in payload:
+            found = extract_request_id(nested)
+            if found:
+                return found
+    return ""
+
+
+async def request_status_update(
+    session: aiohttp.ClientSession,
+    access_token: str,
+    vin: str,
+    fal_base: str = DEFAULT_FAL_BASE,
+) -> dict[str, Any]:
+    """请求车辆重新上报一次状态（VSR statusreport_v1）。"""
+    url = f"{fal_base}/fs-car/bs/vsr/v1/VW/CN/vehicles/{vin}/requests"
+    status, text = await _request(session, "POST", url, headers=_bearer(access_token))
+    if status not in (200, 201, 202, 204):
+        raise FawvwApiError(f"status request HTTP {status}: {text[:300]}", status)
+    if not text:
+        return {}
+    try:
+        return json.loads(text)
+    except ValueError as err:
+        raise FawvwApiError(f"status request bad json: {text[:200]}", status) from err
+
+
+async def get_status_request_job(
+    session: aiohttp.ClientSession,
+    access_token: str,
+    vin: str,
+    request_id: str,
+    fal_base: str = DEFAULT_FAL_BASE,
+) -> dict[str, Any]:
+    """查询 VSR 状态上报请求的 jobstatus。"""
+    url = (
+        f"{fal_base}/fs-car/bs/vsr/v1/VW/CN/vehicles/{vin}"
+        f"/requests/{request_id}/jobstatus"
+    )
+    status, text = await _request(session, "GET", url, headers=_bearer(access_token))
+    if status == 204:
+        return {}
+    if status not in (200, 201, 202):
+        raise FawvwApiError(f"status request job HTTP {status}: {text[:300]}", status)
+    if not text:
+        return {}
+    try:
+        return json.loads(text)
+    except ValueError as err:
+        raise FawvwApiError(f"status request job bad json: {text[:200]}", status) from err
+
+
 async def get_position(
     session: aiohttp.ClientSession,
     access_token: str,
@@ -283,6 +345,7 @@ def parse_status(payload: dict[str, Any]) -> dict[str, Any]:
         ),
         "closure": parse_closure(raw),
         "raw": raw,
+        "raw_response": payload,
     }
 
 
@@ -637,6 +700,19 @@ _WARNING_CATEGORY_BY_CODE = {
     "A309": "lighting",
 }
 
+# 具体告警名的中文映射（code -> 文本）。未收录时回退显示原始 code。
+_WARNING_LABELS: dict[str, str] = {}
+
+_WARNING_CATEGORY_LABELS = {
+    "engine": "动力系统",
+    "brake": "刹车系统",
+    "tire": "轮胎",
+    "lighting": "车灯",
+    "assistance": "辅助系统",
+    "comfort": "舒适系统",
+    "other": "未归类",
+}
+
 
 def _parse_utc(value: Any) -> datetime | None:
     """解析 VHR 的 UTC 时间（Z 结尾或没有时区都按 UTC 处理）。"""
@@ -718,6 +794,8 @@ def parse_health_report(payload: dict[str, Any]) -> dict[str, Any]:
                 "text_id": text_id,
                 "code": code,
                 "category": category,
+                "category_label": _WARNING_CATEGORY_LABELS.get(category, "未归类"),
+                "label": _WARNING_LABELS.get(code) or code,
                 "ts": f.get("tsCarSentUtc") or f.get("tsCarSent"),
                 "pic_id": f.get("picId"),
             }
@@ -740,7 +818,14 @@ def parse_health_report(payload: dict[str, Any]) -> dict[str, Any]:
     if warning_count:
         # App 的扣分公式未恢复；用户要求不做评分适配，告警时评分留空。
         score = None
-        summary = f"发现 {warning_count} 项告警，请查看检测详情"
+        shown = "、".join(
+            f"{w.get('label') or w.get('code') or '未知告警'}"
+            f"（{w.get('category_label') or '未归类'}）"
+            for w in active_warnings[:3]
+        )
+        if warning_count > 3:
+            shown += " 等"
+        summary = f"发现 {warning_count} 项告警：{shown}"
     else:
         score = 100
         summary = "车况一切正常，请继续保持"
