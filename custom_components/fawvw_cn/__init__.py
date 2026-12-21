@@ -12,8 +12,12 @@ from homeassistant.helpers.storage import Store
 from .const import (
     CONF_AMAP_KEY,
     CONF_CLIENT_ID,
+    CONF_DID,
     CONF_GEOCODE_PROVIDER,
+    CONF_ONAPP_ACCESS_TOKEN,
+    CONF_ONAPP_REFRESH_TOKEN,
     CONF_SCAN_INTERVAL,
+    CONF_SIGN_SECRET,
     DEFAULT_CLIENT_ID,
     DEFAULT_FAL_BASE,
     DEFAULT_GEOCODE_PROVIDER,
@@ -65,7 +69,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         amap_key=str(options.get(CONF_AMAP_KEY, "") or ""),
         device_name=data.get("device_name") or "一汽大众",
         model_name=data.get("model_name") or "",
+        oneapp_access_token=str(data.get(CONF_ONAPP_ACCESS_TOKEN) or ""),
+        oneapp_refresh_token=str(data.get(CONF_ONAPP_REFRESH_TOKEN) or ""),
+        oneapp_did=str(data.get(CONF_DID) or ""),
+        sign_secret=str(data.get(CONF_SIGN_SECRET) or ""),
     )
+    if not data.get(CONF_ONAPP_ACCESS_TOKEN):
+        _LOGGER.warning(
+            "fawvw: oneapp accessToken 未保存，实时位置暂时回退到停车位置；"
+            "在集成里重新认证一次后自动启用实时定位"
+        )
     await coordinator.async_restore_last_location()
     await coordinator.async_config_entry_first_refresh()
 

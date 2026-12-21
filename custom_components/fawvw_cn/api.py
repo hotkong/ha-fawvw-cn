@@ -576,6 +576,47 @@ def parse_position(payload: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def parse_oneapp_position(data: dict[str, Any]) -> dict[str, Any] | None:
+    """oneapp get-gps-list 的 data -> HA 用的 WGS-84 位置。
+
+    该接口返回的是 GCJ-02（高德体系，和 App 地图一致），这里与
+    `/cf` 停车位置一样转成 WGS-84；原始坐标保留在 gcj02_* 属性。
+    """
+    if not isinstance(data, dict):
+        return None
+    try:
+        lat_gcj = float(data.get("latitude"))
+        lon_gcj = float(data.get("longitude"))
+    except (TypeError, ValueError):
+        return None
+    if not (-90 <= lat_gcj <= 90 and -180 <= lon_gcj <= 180):
+        return None
+    lat, lon = gcj02_to_wgs84(lat_gcj, lon_gcj)
+    ts = None
+    collect = data.get("collectTime")
+    if collect is not None:
+        try:
+            ts = (
+                datetime.fromtimestamp(int(collect) / 1000, tz=timezone.utc)
+                .isoformat()
+                .replace("+00:00", "Z")
+            )
+        except (TypeError, ValueError, OSError, OverflowError):
+            ts = None
+    return {
+        "latitude": round(lat, 6),
+        "longitude": round(lon, 6),
+        "gcj02_latitude": round(lat_gcj, 6),
+        "gcj02_longitude": round(lon_gcj, 6),
+        "ts": ts,
+        "collect_time": collect,
+        "speed": data.get("speed"),
+        "driving_status": data.get("drivingStatus"),
+        "polling_time": data.get("pollingTime"),
+        "source": "oneapp_gps",
+    }
+
+
 # ---------------------------------------------------------------------------
 # 车辆健康报告（VHR）
 # ---------------------------------------------------------------------------

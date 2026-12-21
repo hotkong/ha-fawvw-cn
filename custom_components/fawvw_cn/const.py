@@ -32,6 +32,8 @@ CONF_CLIENT_ID = "client_id"
 CONF_SIGN_SECRET = "sign_secret"
 CONF_VRF_KEY = "vrf_key"
 CONF_DID = "did"
+CONF_ONAPP_ACCESS_TOKEN = "oneapp_access_token"
+CONF_ONAPP_REFRESH_TOKEN = "oneapp_refresh_token"
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_GEOCODE_PROVIDER = "geocode_provider"
 CONF_AMAP_KEY = "amap_key"
@@ -197,5 +199,53 @@ CLOSURE_SENSORS: dict[str, dict] = {
         "name": "车身·天窗",
         "device_class": "opening",
         "icon": "mdi:window-closed-variant",
+    },
+}
+
+# 车门/侧车窗明细（来自 closure.doors / closure.windows 的每个条目）
+CLOSURE_DETAIL_SENSORS: dict[str, dict[str, dict]] = {
+    "doors": {
+        "front_left": {
+            "name": "车门·左前",
+            "device_class": "door",
+            "icon": "mdi:car-door",
+        },
+        "rear_left": {
+            "name": "车门·左后",
+            "device_class": "door",
+            "icon": "mdi:car-door",
+        },
+        "front_right": {
+            "name": "车门·右前",
+            "device_class": "door",
+            "icon": "mdi:car-door",
+        },
+        "rear_right": {
+            "name": "车门·右后",
+            "device_class": "door",
+            "icon": "mdi:car-door",
+        },
+    },
+    "windows": {
+        "front_left": {
+            "name": "车窗·左前",
+            "device_class": "window",
+            "icon": "mdi:car-windshield",
+        },
+        "rear_left": {
+            "name": "车窗·左后",
+            "device_class": "window",
+            "icon": "mdi:car-windshield",
+        },
+        "front_right": {
+            "name": "车窗·右前",
+            "device_class": "window",
+            "icon": "mdi:car-windshield",
+        },
+        "rear_right": {
+            "name": "车窗·右后",
+            "device_class": "window",
+            "icon": "mdi:car-windshield",
+        },
     },
 }

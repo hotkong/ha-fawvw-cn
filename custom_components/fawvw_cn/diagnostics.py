@@ -22,6 +22,8 @@ _SENSITIVE_KEYS = (
     "sign_secret",
     "vrf_key",
     "did",
+    "oneapp_access_token",
+    "oneapp_refresh_token",
 )
 
 
@@ -54,9 +56,16 @@ async def async_get_config_entry_diagnostics(
             "access_token_set": bool(coordinator and coordinator.access_token),
             "access_exp": coordinator.access_exp if coordinator else None,
             "refresh_token_set": bool(coordinator and coordinator.refresh_token),
+            "oneapp_access_token_set": bool(
+                coordinator and coordinator.oneapp_access_token
+            ),
+            "oneapp_refresh_token_set": bool(
+                coordinator and coordinator.oneapp_refresh_token
+            ),
             "status_field_count": len(status.get("raw") or {}),
             "has_position": bool(position),
             "position_ts": position.get("ts"),
             "position_stale": bool(data.get("position_stale")),
+            "position_source": data.get("position_source"),
         },
     }

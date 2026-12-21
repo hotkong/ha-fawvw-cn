@@ -24,17 +24,25 @@ from .api import (
     jwt_exp,
     now_expiry,
     parse_health_report,
+    parse_oneapp_position,
     parse_position,
     parse_status,
     refresh_access,
 )
 from .const import (
+    CONF_ONAPP_ACCESS_TOKEN,
+    CONF_ONAPP_REFRESH_TOKEN,
     DEFAULT_FAL_BASE,
     DEFAULT_GEOCODE_PROVIDER,
     DEFAULT_MAL_BASE,
     DOMAIN,
 )
 from .geocode import async_reverse_geocode
+from .oneapp import (
+    OneAppError,
+    get_vehicle_gps_list,
+    refresh_oneapp_access_token,
+)
 
 _LOGGER = logging.getLogger(__name__)
 LOCATION_STORAGE_VERSION = 1
@@ -63,6 +71,10 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         amap_key: str = "",
         device_name: str = "一汽大众",
         model_name: str = "",
+        oneapp_access_token: str = "",
+        oneapp_refresh_token: str = "",
+        oneapp_did: str = "",
+        sign_secret: str = "",
     ) -> None:
         super().__init__(
             hass,
@@ -99,6 +111,10 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._stored_position: dict[str, Any] | None = None
         self._stored_address: str | None = None
         self.user_id: str | None = None
+        self.oneapp_access_token = oneapp_access_token
+        self.oneapp_refresh_token = oneapp_refresh_token
+        self.oneapp_did = oneapp_did
+        self.sign_secret = sign_secret
 
     async def async_restore_last_location(self) -> None:
         """恢复上次有效位置（重启后仍能显示最后已知位置）。"""
@@ -181,6 +197,82 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if address:
             self.address = address
 
+    async def _async_refresh_oneapp_access(self) -> bool:
+        """续 oneapp accessToken；没有 refreshToken 时返回 False。"""
+        if not (
+            self.oneapp_refresh_token and self.oneapp_did and self.sign_secret
+        ):
+            return False
+        try:
+            data = await refresh_oneapp_access_token(
+                self._session,
+                self.oneapp_refresh_token,
+                did=self.oneapp_did,
+                secret=self.sign_secret,
+            )
+        except (OneAppError, aiohttp.ClientError, TimeoutError) as err:
+            _LOGGER.debug("fawvw: oneapp refresh failed: %s", err)
+            return False
+        access = str(data.get("accessToken") or data.get("access_token") or "")
+        if not access:
+            return False
+        refresh = str(
+            data.get("refreshToken")
+            or data.get("refresh_token")
+            or self.oneapp_refresh_token
+        )
+        self.oneapp_access_token = access
+        self.oneapp_refresh_token = refresh
+        if self.config_entry is not None:
+            self.hass.config_entries.async_update_entry(
+                self.config_entry,
+                data={
+                    **dict(self.config_entry.data),
+                    CONF_ONAPP_ACCESS_TOKEN: access,
+                    CONF_ONAPP_REFRESH_TOKEN: refresh,
+                },
+            )
+        _LOGGER.debug("fawvw: oneapp access token refreshed")
+        return True
+
+    async def _async_fetch_oneapp_position(self) -> dict[str, Any] | None:
+        """实时位置：oneapp get-gps-list；失败时由调用方回退 /cf 停车位置。"""
+        if not self.oneapp_access_token:
+            return None
+        exp = jwt_exp(self.oneapp_access_token)
+        if exp and exp < time.time() + 120:
+            if not await self._async_refresh_oneapp_access():
+                return None
+        try:
+            data = await get_vehicle_gps_list(
+                self._session,
+                self.oneapp_access_token,
+                self.vin,
+                did=self.oneapp_did,
+                secret=self.sign_secret,
+            )
+        except OneAppError as err:
+            if err.status != 401 and "ACCOUNT.TOKEN" not in str(err):
+                _LOGGER.debug("fawvw: oneapp gps failed: %s", err)
+                return None
+            if not await self._async_refresh_oneapp_access():
+                return None
+            try:
+                data = await get_vehicle_gps_list(
+                    self._session,
+                    self.oneapp_access_token,
+                    self.vin,
+                    did=self.oneapp_did,
+                    secret=self.sign_secret,
+                )
+            except (OneAppError, aiohttp.ClientError, TimeoutError) as retry_err:
+                _LOGGER.debug("fawvw: oneapp gps retry failed: %s", retry_err)
+                return None
+        except (aiohttp.ClientError, TimeoutError) as err:
+            _LOGGER.debug("fawvw: oneapp gps connection failed: %s", err)
+            return None
+        return parse_oneapp_position(data)
+
     # ------------------------------------------------------------------ 轮询
     async def _async_update_data(self) -> dict[str, Any]:
         try:
@@ -202,20 +294,33 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             previous_position = (self.data or {}).get("position") or self._stored_position
             position: dict[str, Any] | None = previous_position
             position_stale = False
-            try:
-                pos_payload = await get_position(
-                    self._session, self.access_token, self.vin, self.mal_base
-                )
-                new_position = parse_position(pos_payload)
-                if new_position:
-                    position = new_position
-                elif previous_position:
-                    position_stale = True
-                    _LOGGER.debug("fawvw: no position content; keeping last known position")
-            except (FawvwApiError, aiohttp.ClientError, TimeoutError) as err:
-                if previous_position:
-                    position_stale = True
-                _LOGGER.debug("fawvw: position failed: %s", err)
+            position_source = (
+                (self.data or {}).get("position_source")
+                or (previous_position or {}).get("source")
+                or ""
+            )
+            live_position = await self._async_fetch_oneapp_position()
+            if live_position:
+                position = live_position
+                position_source = "oneapp_gps"
+            else:
+                try:
+                    pos_payload = await get_position(
+                        self._session, self.access_token, self.vin, self.mal_base
+                    )
+                    new_position = parse_position(pos_payload)
+                    if new_position:
+                        position = {**new_position, "source": "cf_position"}
+                        position_source = "cf_position"
+                    elif previous_position:
+                        position_stale = True
+                        _LOGGER.debug(
+                            "fawvw: no position content; keeping last known position"
+                        )
+                except (FawvwApiError, aiohttp.ClientError, TimeoutError) as err:
+                    if previous_position:
+                        position_stale = True
+                    _LOGGER.debug("fawvw: position failed: %s", err)
 
             # 健康报告失败不影响主车况；无权益/接口变化时保持上一次数据。
             health: dict[str, Any] = (self.data or {}).get("health") or {}
@@ -254,6 +359,7 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "status": status,
             "position": position,
             "position_stale": position_stale,
+            "position_source": position_source,
             "health": health,
         }
 

@@ -40,6 +40,8 @@ from .const import (
     CONF_CLIENT_ID,
     CONF_DID,
     CONF_GEOCODE_PROVIDER,
+    CONF_ONAPP_ACCESS_TOKEN,
+    CONF_ONAPP_REFRESH_TOKEN,
     CONF_SCAN_INTERVAL,
     CONF_SIGN_SECRET,
     CONF_VRF_KEY,
@@ -560,6 +562,11 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         oneapp_access = str(login_data.get("accessToken") or "")
         oneapp_id_token = str(login_data.get("idToken") or "")
+        oneapp_refresh = str(
+            login_data.get("refreshToken")
+            or login_data.get("refresh_token")
+            or ""
+        )
 
         # 2) 没带 idToken 就补取
         if not oneapp_id_token and oneapp_access:
@@ -631,6 +638,8 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_SIGN_SECRET: sign_secret,
             CONF_VRF_KEY: vrf_key,
             CONF_DID: did,
+            CONF_ONAPP_ACCESS_TOKEN: oneapp_access,
+            CONF_ONAPP_REFRESH_TOKEN: oneapp_refresh,
             "mal_base": DEFAULT_MAL_BASE,
             "fal_base": DEFAULT_FAL_BASE,
             "device_name": f"一汽大众 {vin[-6:]}",

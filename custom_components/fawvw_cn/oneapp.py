@@ -30,7 +30,9 @@ class OneAppError(Exception):
         self.status = status
 
 
-def _headers(did: str, sig: str, token: str = "") -> dict[str, str]:
+def _headers(
+    did: str, sig: str, token: str = "", *, bearer: bool = True
+) -> dict[str, str]:
     headers = {
         "Accept-Language": "zh_CN_#Hans",
         "x-fawvw-sign": sig,
@@ -45,7 +47,9 @@ def _headers(did: str, sig: str, token: str = "") -> dict[str, str]:
         "User-Agent": "okhttp/4.12.0",
     }
     if token:
-        headers["Authorization"] = "Bearer " + token
+        # oneapp 业务接口（如 get-gps-list）要求裸 accessToken；
+        # 登录/换 idToken 接口则用 Bearer。两者不要混用。
+        headers["Authorization"] = ("Bearer " + token) if bearer else token
     return headers
 
 
@@ -59,6 +63,7 @@ async def _request(
     token: str = "",
     did: str,
     secret: str,
+    bearer: bool = True,
 ) -> dict[str, Any]:
     ts = int(time.time() * 1000)
     nonce = uuid.uuid4().hex
@@ -70,7 +75,7 @@ async def _request(
     )
     sig = sign_query(ts, nonce, query, body, secret=secret)
     kwargs: dict[str, Any] = {
-        "headers": _headers(did, sig, token),
+        "headers": _headers(did, sig, token, bearer=bearer),
         "timeout": aiohttp.ClientTimeout(total=25),
     }
     if payload is not None:
@@ -128,6 +133,70 @@ async def get_id_token(
         secret=secret,
     )
     return str(data.get("idToken") or "")
+
+
+async def get_vehicle_gps_list(
+    session: aiohttp.ClientSession,
+    access_token: str,
+    vin: str,
+    *,
+    did: str,
+    secret: str,
+) -> dict[str, Any]:
+    """实时车辆位置（App 的「爱车」页在车辆行驶时使用这个接口）。
+
+    GET /mycar/car-networking/carfinder/v1/get-gps-list?vin=<VIN>&timestamp=...&nonce=...
+    Authorization 的格式会随 token 来源变化：App 的 token 曾用裸 accessToken，
+    集成登录拿到的 token 需要 Bearer；这里两种都试一次。
+    """
+    params = "vin=" + urllib.parse.quote(vin, safe="")
+    last_err: OneAppError | None = None
+    # 从集成登录流程拿到的 token 目前需要 Bearer；App 旧 token 是裸值。
+    # 两种都试一次，避免把某个来源的格式写死。
+    for bearer in (True, False):
+        try:
+            return await _request(
+                session,
+                "GET",
+                "/mycar/car-networking/carfinder/v1/get-gps-list",
+                params=params,
+                token=access_token,
+                did=did,
+                secret=secret,
+                bearer=bearer,
+            )
+        except OneAppError as err:
+            last_err = err
+            if (
+                err.status not in (401, 403)
+                and "ACCOUNT.TOKEN" not in str(err)
+                and "AT非法" not in str(err)
+            ):
+                raise
+    if last_err is not None:
+        raise last_err
+    raise OneAppError("/mycar/car-networking/carfinder/v1/get-gps-list: no auth mode")
+
+
+async def refresh_oneapp_access_token(
+    session: aiohttp.ClientSession,
+    refresh_token: str,
+    *,
+    did: str,
+    secret: str,
+) -> dict[str, Any]:
+    """用 refreshToken 续 oneapp accessToken。
+
+    登录响应若没有 refreshToken，这个函数不会被调用。
+    """
+    return await _request(
+        session,
+        "POST",
+        "/account/token/refreshToken/v1",
+        payload={"refreshToken": refresh_token},
+        did=did,
+        secret=secret,
+    )
 
 
 async def send_verification_code(

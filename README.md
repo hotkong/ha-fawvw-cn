@@ -1,10 +1,10 @@
 # 一汽大众车况（fawvw_cn）
 
 > Home Assistant 自定义集成：把一汽大众（FAW-Volkswagen）车辆的云端车况接入 HA。
-> **状态：v0.3.1（2026-12-19）**
+> **状态：v0.3.2（工作树，2026-12-21；未发布）**
 > 已在 Home Assistant 上以「手机号 + 短信验证码」方式登录并轮询；短信验证码默认在官方 App 里点「获取验证码」，也可选择填 VRF 私钥由集成自己发送。
 > **仓库**：[hotkong/ha-fawvw-cn](https://github.com/hotkong/ha-fawvw-cn) ｜ **安装**：HACS 自定义仓库
-> 只读集成：读取车况、健康报告、定位与车身开闭状态，不含远程控制。
+> 只读集成：读取车况、健康报告、定位、行驶状态与车身开闭/门窗明细，不含远程控制。
 <img width="378" height="697" alt="image" src="https://github.com/user-attachments/assets/a6b37348-61cb-4165-bb12-f57da872bc5e" />
 <img width="404" height="624" alt="image" src="https://github.com/user-attachments/assets/d9e9863f-c81f-419d-ba52-3639fbae1491" />
 
@@ -12,21 +12,23 @@
 
 | 类别 | 内容 |
 |---|---|
-| 车况传感器（15；`原始状态` 默认禁用） | 总里程、剩余油量、续航、综合续航、车外温度、机油液位、机油量、车速；机油保养剩余里程/天数、检查剩余里程/天数；`数据更新`、`位置·地址`、`原始状态`（诊断） |
+| 车况传感器（16；`原始状态` 默认禁用） | 总里程、剩余油量、续航、综合续航、车外温度、机油液位、机油量、车速、行驶状态（oneapp `drivingStatus`，`RUNNING`/`STOPPED`）；机油保养剩余里程/天数、检查剩余里程/天数；`数据更新`、`位置·地址`、`原始状态`（诊断） |
 | 健康报告（10） | 动力/刹车/轮胎/车灯/辅助/舒适 6 个系统状态、健康评分、健康状态、告警数（诊断）、健康更新时间（诊断） |
-| 车身开闭（6 个 binary_sensor + 1 个汇总传感器） | 车门、前舱、后备箱、车灯、车窗、天窗；`is_on=True` 表示未正常关闭；汇总传感器为 `车身·状态` |
-| 定位（1） | `device_tracker`（GPS，GCJ-02 已转为 WGS-84；属性含原始 GCJ-02 坐标与逆地理编码地址） |
+| 车身开闭（14 个 binary_sensor + 1 个汇总传感器） | 汇总：车门、前舱、后备箱、车灯、车窗、天窗；`is_on=True` 表示未正常关闭；`车身·状态` 为汇总传感器。明细：四扇车门、四扇侧车窗 |
+| 定位（1） | `device_tracker`：优先 oneapp `get-gps-list` 实时位置，失败时回退 `/cf` 停车位置；GCJ-02 已转为 WGS-84；属性含原始 GCJ-02 坐标、`position_source` 与逆地理编码地址 |
 | 按钮（1） | 「刷新车况」：立刻拉一次 status / position，不等下一个轮询周期 |
 | 诊断 | 设置 → 设备与服务 → 一汽大众 → 下载诊断信息（token、签名密钥、VIN、手机号只输出 set/missing） |
 | 重新认证 | `refresh_token` 过期/失效时自动弹出 reauth 表单，只需手机号 + 验证码；签名密钥、Did、VIN、轮询间隔沿用已有条目。登录失败会回到完整表单，可在「高级」里修正 Did 和签名密钥，不会卡在验证码页 |
 
-> 共 **34 个已注册实体**（26 sensor + 6 binary_sensor + tracker + button），其中 `原始状态` 默认禁用，因此首次添加后默认启用 33 个。
+> 共 **43 个已注册实体**（27 sensor + 14 binary_sensor + tracker + button），其中 `原始状态` 默认禁用，因此首次添加后默认启用 42 个。
 >
 > `数据更新` 表示**云端收到主车况快照的时间**（取非 `warning.*` 字段的 `tsTssReceivedUtc` 最大值；缺接收时间时退回 `tsCarSentUtc`），**不是 HA 轮询时间**；停车时它保持不变，车辆上报新数据后才前进。
 >
 > 位置接口偶尔返回 `204`（本轮没有位置内容）时，集成会保留最后一次有效坐标（重启后也会从 HA 存储恢复），并在 `device_tracker` / `位置·地址` 的 `position_stale` 属性标 `true`；不会直接把 tracker 变成 `unknown`。
 >
 > 健康报告来自云端 VHR 历史报告。warning 早于报告时间视为旧告警；当前只对已确认的轮胎/车灯等编码做系统映射，未收录的 warning 仍计入告警数。无当前告警时评分为 100；有当前告警时不估算扣分，评分显示 unknown。
+>
+> 车身开闭字段按 `id` 区分左右/前后，映射参考开源 [ioBroker.vw-connect 字段表](https://github.com/Sneak-L8/ioBroker.vw-connect)（`OPEN_STATE_*`、`STATE_*_WINDOW`、`LIGHT_STATUS`），并用实车状态交叉核对。逐项 id 表与置信度见私有工作区文档。
 
 ## 安装
 
@@ -79,6 +81,7 @@ HACS → 自定义仓库 → 添加 `https://github.com/hotkong/ha-fawvw-cn` →
 
 - 车辆 VIN 在添加时的「高级」里可选；留空自动取账号下第一辆车。
 - 位置接口返回 GCJ-02，集成转成 WGS-84 后交给 HA 地图；原始坐标保留在 `device_tracker` 的 `gcj02` 属性里。
+- 实时位置来自 `GET https://oneapp-api.faw-vw.com/mycar/car-networking/carfinder/v1/get-gps-list`；登录/重新认证时保存的 oneapp `accessToken` 约 83 小时有效，集成先试 Bearer、失败再试裸 token；没有 token 或请求失败时仍用 `/cf` 停车位置。
 - 地址只按坐标变化时解析并缓存；失败后 1 小时再重试，不阻塞车况更新。
 - 所有 HTTPS 请求都校验证书，不提供关闭校验的开关。
 
@@ -90,6 +93,7 @@ HACS → 自定义仓库 → 添加 `https://github.com/hotkong/ha-fawvw-cn` →
 - 健康报告的 warning → 系统映射尚未完全还原；有当前告警时评分不做估算（unknown）。
 - 部分车况字段在车辆休眠时不更新（接口返回上次采样值）。
 - 逆地理编码依赖 OSM/高德；OSM 在国内的地址精度一般。
+- 实时定位依赖 oneapp token；当前 App 的 `refreshToken` 为 `null`，自动续期尚未验证。旧条目若未保存过 oneapp token，需要重新认证一次才会启用实时定位。
 
 ## 隐私与免责
 

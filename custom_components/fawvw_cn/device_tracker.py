@@ -71,6 +71,13 @@ class FawvwTracker(CoordinatorEntity[FawvwCoordinator], TrackerEntity):
         attrs["position_stale"] = bool(
             (self.coordinator.data or {}).get("position_stale")
         )
+        attrs["position_source"] = (self.coordinator.data or {}).get(
+            "position_source"
+        ) or pos.get("source")
+        if pos.get("driving_status") is not None:
+            attrs["driving_status"] = pos.get("driving_status")
+        if pos.get("speed") is not None:
+            attrs["gps_speed"] = pos.get("speed")
         if pos.get("gcj02_latitude") is not None:
             attrs["gcj02"] = f"{pos.get('gcj02_latitude')}, {pos.get('gcj02_longitude')}"
         if self.coordinator.address:

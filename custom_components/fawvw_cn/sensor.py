@@ -58,6 +58,7 @@ async def async_setup_entry(
     entities.append(FawvwHealthWarningsSensor(coordinator))
     entities.append(FawvwHealthUpdatedSensor(coordinator))
     entities.append(FawvwClosureSummarySensor(coordinator))
+    entities.append(FawvwDrivingStatusSensor(coordinator))
     async_add_entities(entities)
 
 
@@ -160,6 +161,9 @@ class FawvwLocationSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
             "position_stale": bool(
                 (self.coordinator.data or {}).get("position_stale")
             ),
+            "position_source": (self.coordinator.data or {}).get(
+                "position_source"
+            ) or pos.get("source"),
         }
 
 
@@ -406,4 +410,47 @@ class FawvwClosureSummarySensor(CoordinatorEntity[FawvwCoordinator], SensorEntit
         return {
             "all_closed": closure.get("all_closed"),
             "status_update": status.get("last_update"),
+        }
+
+
+class FawvwDrivingStatusSensor(CoordinatorEntity[FawvwCoordinator], SensorEntity):
+    """App 的车辆行驶状态（oneapp get-gps-list 的 drivingStatus）。"""
+
+    _attr_has_entity_name = True
+    _attr_name = "行驶状态"
+    _attr_icon = "mdi:car"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["RUNNING", "STOPPED"]
+
+    def __init__(self, coordinator: FawvwCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.vin}_driving_status"
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        return _device_info(self.coordinator)
+
+    @property
+    def _position(self) -> dict[str, Any]:
+        return (self.coordinator.data or {}).get("position") or {}
+
+    @property
+    def native_value(self) -> str | None:
+        data = self.coordinator.data or {}
+        if data.get("position_stale") or data.get("position_source") != "oneapp_gps":
+            return None
+        status = str(self._position.get("driving_status") or "").upper()
+        if status in self._attr_options:
+            return status
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        position = self._position
+        return {
+            "driving_status": position.get("driving_status"),
+            "collect_time": position.get("collect_time"),
+            "position_ts": position.get("ts"),
+            "position_source": data.get("position_source"),
         }

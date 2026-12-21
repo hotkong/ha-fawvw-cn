@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CLOSURE_SENSORS, DOMAIN
+from .const import CLOSURE_DETAIL_SENSORS, CLOSURE_SENSORS, DOMAIN
 from .coordinator import FawvwCoordinator
 from .entity import device_info_for
 
@@ -22,10 +22,16 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator: FawvwCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities(
+    entities: list[BinarySensorEntity] = [
         FawvwClosureBinarySensor(coordinator, key, spec)
         for key, spec in CLOSURE_SENSORS.items()
+    ]
+    entities.extend(
+        FawvwClosureDetailBinarySensor(coordinator, group, key, spec)
+        for group, specs in CLOSURE_DETAIL_SENSORS.items()
+        for key, spec in specs.items()
     )
+    async_add_entities(entities)
 
 
 class FawvwClosureBinarySensor(
@@ -113,3 +119,44 @@ class FawvwClosureBinarySensor(
         if self._key == "lights":
             return closure.get("lights") or {}
         return closure.get(self._key) or {}
+
+
+class FawvwClosureDetailBinarySensor(
+    CoordinatorEntity[FawvwCoordinator], BinarySensorEntity
+):
+    """单扇车门/侧车窗的开启状态；锁状态、开度等保留在该实体属性里。"""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: FawvwCoordinator,
+        group: str,
+        key: str,
+        spec: dict[str, Any],
+    ) -> None:
+        super().__init__(coordinator)
+        self._group = group
+        self._key = key
+        self._attr_name = spec["name"]
+        self._attr_unique_id = f"{coordinator.vin}_closure_{group}_{key}"
+        self._attr_device_class = BinarySensorDeviceClass(spec["device_class"])
+        self._attr_icon = spec.get("icon")
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        return device_info_for(self.coordinator)
+
+    @property
+    def _item(self) -> dict[str, Any]:
+        status = (self.coordinator.data or {}).get("status") or {}
+        closure = status.get("closure") or {}
+        return (closure.get(self._group) or {}).get(self._key) or {}
+
+    @property
+    def is_on(self) -> bool | None:
+        return self._item.get("open")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return dict(self._item)
