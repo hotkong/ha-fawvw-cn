@@ -27,6 +27,8 @@
 >
 > 位置接口偶尔返回 `204`（本轮没有位置内容）时，集成会保留最后一次有效坐标（重启后也会从 HA 存储恢复），并在 `device_tracker` / `位置·地址` 的 `position_stale` 属性标 `true`；不会直接把 tracker 变成 `unknown`。
 >
+> oneapp 偶尔返回 `collectTime` 早于当前 `position_ts` 的历史点时，集成按 `position_ts` 比较并保留当前较新位置，手动刷新和轮询都不会让 tracker 回退到旧值；`/cf` 回退位置也执行同样的时间保护。
+>
 > `原始状态` 诊断实体的 `raw_response` 属性保留 `/status` 的原始 JSON（`StoredVehicleDataResponse`），并附 `raw_field_count`；不再提供扁平 `textId -> value` 属性。
 >
 > 健康报告来自云端 VHR 历史报告。warning 早于报告时间视为旧告警；当前只对已确认的轮胎/车灯等编码做系统映射，未收录的 warning 仍计入告警数；有当前告警时「健康·状态」会显示告警代码与分类（未收录的显示为「未归类」），完整明细在实体属性 `warnings`。无当前告警时评分为 100；有当前告警时不估算扣分，评分显示 unknown。

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import aiohttp
@@ -55,6 +55,48 @@ LOCATION_STORAGE_VERSION = 1
 def location_store_key(entry_key: str) -> str:
     """Return the Store key for the last-known location."""
     return f"{DOMAIN}_{entry_key}_last_location"
+
+
+def _position_timestamp(position: dict[str, Any] | None) -> datetime | None:
+    """Parse a position's ts (ISO string or epoch) as UTC."""
+    if not position:
+        return None
+    value = position.get("ts")
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        stamp = float(value)
+        if stamp > 10_000_000_000:
+            stamp /= 1000.0
+        try:
+            return datetime.fromtimestamp(stamp, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _position_is_older(
+    candidate: dict[str, Any] | None, previous: dict[str, Any] | None
+) -> bool:
+    """Return True when candidate is definitively older than previous."""
+    candidate_ts = _position_timestamp(candidate)
+    previous_ts = _position_timestamp(previous)
+    return (
+        candidate_ts is not None
+        and previous_ts is not None
+        and candidate_ts < previous_ts
+    )
 
 
 class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -399,8 +441,16 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             live_position = await self._async_fetch_oneapp_position()
             if live_position:
-                position = live_position
-                position_source = "oneapp_gps"
+                if _position_is_older(live_position, previous_position):
+                    _LOGGER.debug(
+                        "fawvw: oneapp position is older than current; "
+                        "keeping last known position (%s < %s)",
+                        live_position.get("ts"),
+                        previous_position.get("ts"),
+                    )
+                else:
+                    position = live_position
+                    position_source = "oneapp_gps"
             else:
                 try:
                     pos_payload = await get_position(
@@ -408,8 +458,16 @@ class FawvwCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                     new_position = parse_position(pos_payload)
                     if new_position:
-                        position = {**new_position, "source": "cf_position"}
-                        position_source = "cf_position"
+                        if _position_is_older(new_position, previous_position):
+                            _LOGGER.debug(
+                                "fawvw: /cf position is older than current; "
+                                "keeping last known position (%s < %s)",
+                                new_position.get("ts"),
+                                previous_position.get("ts"),
+                            )
+                        else:
+                            position = {**new_position, "source": "cf_position"}
+                            position_source = "cf_position"
                     elif previous_position:
                         position_stale = True
                         _LOGGER.debug(

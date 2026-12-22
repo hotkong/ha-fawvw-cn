@@ -13,7 +13,7 @@
 | `vrf.py` | VRF `securityCode`：RSA-PKCS1v15-SHA256 签 `did|timestamp`，包成 protobuf `VRFCode{did,timestamp,sign,version=2}` 再 Base64；私钥是配置项 `vrf_key`，不内置 |
 | `api.py` | aiohttp 客户端：mbboauth 换票/刷新、车辆列表、status、position、operationlist userId、VHR 健康报告、VSR 状态上报请求/jobstatus；响应解析（含车身开闭字段映射、`raw_response` 原始 JSON）、GCJ-02↔WGS-84、剩余量取反 |
 | `geocode.py` | 逆地理编码：高德 / OSM / auto / none，带缓存、OSM 限速 |
-| `coordinator.py` | 300s 轮询；access_token 提前 120s 刷新、401 强制刷新一次；refresh_token 轮换时写回 entry；refresh 失效抛 `ConfigEntryAuthFailed`；oneapp 实时位置优先、失败回退 `/cf`，响应头下发的新 oneapp token 立即写回 entry，位置 204/失败保留最后已知位置并用 `Store` 持久化；缓存 VHR userId 并拉健康报告（失败不影响主车况）；手动 `async_request_status_report` 请求 VSR 状态上报并轮询 jobstatus |
+| `coordinator.py` | 300s 轮询；access_token 提前 120s 刷新、401 强制刷新一次；refresh_token 轮换时写回 entry；refresh 失效抛 `ConfigEntryAuthFailed`；oneapp 实时位置优先、失败回退 `/cf`，候选位置按 `position_ts` 做单调保护（旧点不覆盖较新位置）；响应头下发的新 oneapp token 立即写回 entry，位置 204/失败保留最后已知位置并用 `Store` 持久化；缓存 VHR userId 并拉健康报告（失败不影响主车况）；手动 `async_request_status_report` 请求 VSR 状态上报并轮询 jobstatus |
 | `config_flow.py` | 添加表单（手机号+验证码，高级折叠：签名密钥/VIN/Did/**VRF 私钥**/轮询间隔；Client ID 使用内置值）；验证码留空且有 VRF 私钥 → 集成发码后进入 `verify_sent`；重新认证默认只填手机号+验证码，高级里可修正 Did/签名密钥，登录失败会回到完整表单而不是卡在验证码页；错误分类并分级记录日志；选项流程 |
 | `__init__.py` | setup/unload、按平台转发（sensor/binary_sensor/button/device_tracker）、仅选项变化时 reload；缺少 `client_id` 时回退内置值并写回；删除条目时清理最后已知位置 Store；注册诊断服务 `fawvw_cn.request_status` |
 | `entity.py` | 共享 `device_info` + `FawvwEntity` 基类 |
