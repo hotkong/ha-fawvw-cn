@@ -124,6 +124,22 @@ def _mbb_error_key(err: FawvwApiError) -> str:
     return "mbb_exchange_failed"
 
 
+def _status_error_key(err: FawvwApiError) -> str:
+    """区分车联网服务/许可不可用与其它车况接口错误。"""
+    detail = str(err).lower()
+    if any(
+        token in detail
+        for token in (
+            "unknownservice",
+            "unauthorizednolicense",
+            "no valid and activated license",
+            "statusreport_v1",
+        )
+    ):
+        return "service_unavailable"
+    return "cannot_connect"
+
+
 def _login_log_level(key: str) -> int:
     """验证码错误/限流保持 warning；其余登录阻塞用 error 便于默认日志级别看到。"""
     return logging.WARNING if key in ("invalid_code", "rate_limited") else logging.ERROR
@@ -623,7 +639,7 @@ class FawvwConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             await get_status(session, access_token, vin, DEFAULT_MAL_BASE)
         except FawvwApiError as err:
             _LOGGER.warning("fawvw: status check failed: %s", err)
-            errors["base"] = "cannot_connect"
+            errors["base"] = _status_error_key(err)
             return None, errors
         except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.warning("fawvw: status connection failed: %s", err)

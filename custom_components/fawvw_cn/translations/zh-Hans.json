@@ -116,6 +116,7 @@
       "unknown_user": "MBB 不认识该账号：请使用已开通车联网/绑定车辆的账号",
       "invalid_auth": "换票失败：token 无效或已过期",
       "cannot_connect": "连接失败或车况接口返回错误",
+      "service_unavailable": "该车辆的车联网服务未开通、未激活或已到期，请续费/开通后再试（不是 App 密钥或短信验证码问题）",
       "no_vehicle": "该账号下没有车辆",
       "missing_settings": "请在「高级（协议参数）」中填写 App 签名密钥",
       "send_code_failed": "发送验证码失败（手机号是否正确？或发送太频繁，稍后再试）",

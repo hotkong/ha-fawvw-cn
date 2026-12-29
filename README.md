@@ -54,6 +54,8 @@ HACS → 自定义仓库 → 添加 `https://github.com/hotkong/ha-fawvw-cn` →
 
 这些值（除已内置的 Client ID）需要从对应版本的官方 App 中提取（本项目按 App 4.29.0 适配）；App 升级后可能需要重新获取。请勿把它们提交到公开仓库、群聊或 Issue。
 
+> 已实测 App 4.29.1 的签名密钥与 4.29.0 相同，用 4.29.1 获取的验证码也能正常登录；集成请求头仍按 4.29.0 发送。若登录能通过、只是后面的车况接口报错，通常不是 App 版本或签名密钥的问题。
+
 ### 协议参数去哪里取（只指路，不含密钥值）
 
 详细提取过程、验证方法和排错见 [`docs/obtaining-parameters.md`](./docs/obtaining-parameters.md)。
@@ -72,9 +74,31 @@ HACS → 自定义仓库 → 添加 `https://github.com/hotkong/ha-fawvw-cn` →
 - 登录和之后的小时级 token 续期由集成完成。
 - 登录后拿到 `idToken`，再换 MBB `access_token`（1 小时）+ `refresh_token`（约 5.5 个月）。
 - `refresh_token` 过期/失效（HTTP 400/401/403）→ HA 自动进入重新认证；**reauth 默认只显示手机号 + 验证码**，Client ID 已内置，签名密钥、Did、VIN、轮询沿用条目；登录失败会回到完整表单，并在「高级」里允许修正 Did 和签名密钥；成功后更新原条目并 reload，不需要删除集成。
-- 登录失败会按原因给出不同提示（验证码/频率、签名参数、账号未被 MBB 识别、idToken 或 MBB 换票失败）；详细响应仍在 HA 日志的 `fawvw:` 行里。
+- 登录失败会按原因给出不同提示（验证码/频率、签名参数、账号未被 MBB 识别、idToken 或 MBB 换票失败、车联网服务未开通/已到期）；详细响应仍在 HA 日志的 `fawvw:` 行里。
 - 已有条目时再次提交添加表单会**就地更新**，不会产生重复实体。
 - 若在手机 App 里用同一账号重新登录，可能把 `refresh_token` 顶成 `invalid_grant`；此时在 HA 里重新认证一次即可。
+
+## 常见报错
+
+### 添加时提示「连接失败或车况接口返回错误」或车联网服务不可用
+
+这是登录流程最后一步（取车辆列表 / 校验 `/status`）的错误提示，通常说明验证码登录和 `x-fawvw-sign` 签名已经通过，问题在账号/车辆的车联网服务或网络。具体原因看 HA 日志里的 `fawvw:` 行：
+
+- 日志出现 `status check failed: status HTTP 403`，响应含 `mbbc.rolesandrights.unknownService` / `The service: statusreport_v1 for VIN: ... could not be found.`：该 VIN 没有可用的 `statusreport_v1` 车联网服务（**服务未开通、已到期，或该车不在服务范围内**）。界面会显示「该车辆的车联网服务未开通、未激活或已到期」（旧版本显示为「连接失败或车况接口返回错误」）。集成无法绕过，需要续费/开通车联网服务；不是 App 版本、签名密钥或验证码问题。已实测：车联网到期时就是这条日志。
+- `... unauthorizedNoLicense`：该账号/车辆没有有效且已激活的 license，同样是服务/许可问题，界面会显示同一句车联网服务提示。
+- `status connection failed` / `timeout`：HA 所在网络访问 `mal-3a` / `fal-3a` 失败，检查 DNS、代理、IPv6 等。
+- `vehicles HTTP ...` / `status HTTP 404`：VIN 或接口基址问题；VIN 留空时默认取账号下第一辆车，多车账号请确认有车联网服务的是哪辆。
+
+需要定位时临时打开日志（重启后复现一次）：
+
+```yaml
+logger:
+  default: warning
+  logs:
+    custom_components.fawvw_cn: debug
+```
+
+> 看到「连接失败或车况接口返回错误」时请先看日志，不要先换 App 安装包或重新提取签名密钥；如果已是车联网服务提示，则无需再排查密钥/验证码。
 
 ## 选项
 

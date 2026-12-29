@@ -116,6 +116,7 @@
       "unknown_user": "MBB does not recognize this account; use an account with vehicle services",
       "invalid_auth": "Token exchange failed",
       "cannot_connect": "Connection or status API failed",
+      "service_unavailable": "Connected-car service not activated or expired for this VIN; renew/activate it and try again (not a signing-secret or SMS-code issue)",
       "no_vehicle": "No vehicle found",
       "missing_settings": "Enter the App signing secret under Advanced (protocol parameters)",
       "send_code_failed": "Failed to send the SMS code (wrong number? or too frequent).",
